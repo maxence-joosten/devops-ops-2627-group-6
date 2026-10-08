@@ -1,0 +1,10 @@
+# Vagrant
+.vagrant/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,103 @@
+---
+- name: Configure  buildserver
+  hosts: buildserver
+  become: true
+
+  tasks:
+    # --------------------------------------------------
+    # Basic packages
+    # --------------------------------------------------
+
+    - name: Update apt cache
+      apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install basic packages
+      apt:
+        name:
+          - git
+          - curl
+          - wget
+          - gnupg
+          - ca-certificates
+          - fontconfig
+          - openjdk-21-jre
+        state: present
+
+    # --------------------------------------------------
+    # Jenkins repository
+    # --------------------------------------------------
+
+    - name: Download Jenkins repository key
+      get_url:
+        url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+        dest: /usr/share/keyrings/jenkins-keyring.asc
+        mode: '0644'
+
+    - name: Add Jenkins repository
+      apt_repository:
+        repo: 'deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/'
+        state: present
+        filename: jenkins
+
+    - name: Install Jenkins
+      apt:
+        name: jenkins
+        state: present
+        update_cache: true
+
+    # --------------------------------------------------
+    # Microsoft repository
+    # --------------------------------------------------
+
+    - name: Download Microsoft package repository
+      get_url:
+        url: https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb
+        dest: /tmp/packages-microsoft-prod.deb
+        mode: '0644'
+
+    - name: Install Microsoft package repository
+      apt:
+        deb: /tmp/packages-microsoft-prod.deb
+
+    # --------------------------------------------------
+    # .NET 9
+    # --------------------------------------------------
+
+    - name: Install .NET 9 SDK
+      apt:
+        name: dotnet-sdk-9.0
+        state: present
+        update_cache: true
+
+    # --------------------------------------------------
+    # Jenkins service
+    # --------------------------------------------------
+
+    - name: Enable and start Jenkins
+      systemd:
+        name: jenkins
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # --------------------------------------------------
+    # Verify installations
+    # --------------------------------------------------
+
+    - name: Check Git version
+      command: git --version
+      register: git_version
+      changed_when: false
+
+    - name: Check .NET version
+      command: dotnet --version
+      register: dotnet_version
+      changed_when: false
+
+    - name: Display installed versions
+      debug:
+        msg:
+          - '{{ git_version.stdout }}'
+          - '{{ dotnet_version.stdout }}'
