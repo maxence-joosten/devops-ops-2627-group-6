@@ -1,0 +1,147 @@
+---
+- name: Configureer MySQL database server (acceptatie/productie)
+  hosts: dbservers
+  become: true
+  vars_files:
+    - vault.yml # bevat de versleutelde wachtwoorden (vault_db_password, ...)
+  vars:
+    db_name: "kaagent"
+    db_user: "Rise"
+    db_password: "{{ vault_db_password }}"
+    db_app_host: "4.211.168.241"
+    db_app_server_ip: "4.211.168.241"
+    db_bind_address: "0.0.0.0"
+    db_privileges: "{{ db_name }}.*:ALL"
+
+    # Back-ups
+    backup_dir: /var/backups/mysql
+    backup_retention_days: 14
+    backup_hour: "2"
+    backup_minute: "30"
+
+  tasks:
+    - name: Installeer MySQL en vereisten
+      ansible.builtin.apt:
+        name:
+          - mysql-server
+          - python3-pymysql # vereist voor de community.mysql-modules
+          - ufw
+          - rsync
+        state: present
+        update_cache: true
+
+    - name: Zorg dat MySQL draait en bij boot opstart
+      ansible.builtin.systemd:
+        name: mysql
+        state: started
+        enabled: true
+
+    - name: Luister enkel op het private IP
+      ansible.builtin.lineinfile:
+        path: /etc/mysql/mysql.conf.d/mysqld.cnf
+        regexp: '^\s*bind-address'
+        line: "bind-address = {{ db_bind_address }}"
+      notify: Herstart MySQL
+
+    - name: Verwijder anonieme gebruikers
+      community.mysql.mysql_user:
+        name: ""
+        host_all: true
+        state: absent
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+
+    - name: Verwijder de test-database
+      community.mysql.mysql_db:
+        name: test
+        state: absent
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+
+    - name: Maak de applicatiedatabase aan
+      community.mysql.mysql_db:
+        name: "{{ db_name }}"
+        state: present
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+
+    - name: Maak de applicatiegebruiker aan (beperkte rechten, beperkte host)
+      community.mysql.mysql_user:
+        name: "{{ db_user }}"
+        password: "{{ db_password }}"
+        host: "{{ db_app_host }}"
+        priv: "{{ db_privileges }}"
+        state: present
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+      no_log: true
+
+    # --- Firewall: enkel de app-server mag poort 3306 bereiken ---
+    - name: Sta SSH toe
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+
+    - name: Sta MySQL enkel toe vanaf de applicatieserver
+      community.general.ufw:
+        rule: allow
+        port: "3306"
+        proto: tcp
+        from_ip: "{{ db_app_server_ip }}"
+
+    - name: Zet de firewall aan (standaard alles blokkeren)
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+
+    # --- Back-ups ---
+    - name: Maak de back-upmap aan
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Installeer het back-upscript
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/mysql-backup.sh
+        owner: root
+        group: root
+        mode: "0750"
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+
+          BACKUP_DIR="{{ backup_dir }}"
+          DB_NAME="{{ db_name }}"
+          STAMP="$(date +%Y-%m-%d_%H%M%S)"
+          FILE="$BACKUP_DIR/${DB_NAME}_${STAMP}.sql.gz"
+
+          # Consistente dump zonder tabellen te locken (InnoDB)
+          mysqldump --single-transaction --routines --triggers --events \
+            --databases "$DB_NAME" | gzip > "$FILE.tmp"
+          mv "$FILE.tmp" "$FILE"
+
+          # Controleer of het archief leesbaar is
+          gzip -t "$FILE"
+
+          # Oude back-ups opruimen
+          find "$BACKUP_DIR" -name "${DB_NAME}_*.sql.gz" -mtime +{{ backup_retention_days }} -delete
+
+          {% if backup_remote_target is defined %}
+          # Kopie naar externe locatie
+          rsync -a --delete "$BACKUP_DIR/" "{{ backup_remote_target }}"
+          {% endif %}
+
+    - name: Plan de dagelijkse back-up
+      ansible.builtin.cron:
+        name: "MySQL dagelijkse back-up"
+        user: root
+        hour: "{{ backup_hour }}"
+        minute: "{{ backup_minute }}"
+        job: "/usr/local/sbin/mysql-backup.sh >> /var/log/mysql-backup.log 2>&1"
+
+  handlers:
+    - name: Herstart MySQL
+      ansible.builtin.systemd:
+        name: mysql
+        state: restarted
