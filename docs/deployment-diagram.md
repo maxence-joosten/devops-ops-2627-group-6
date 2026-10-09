@@ -1,7 +1,7 @@
-# Deployment diagram
+# Architectuurplan
 
 ```mermaid
-flowchart TD
+flowchart
     %% Rollen / Actoren
     subgraph Rollen ["Rollen & Gebruikers"]
         Dev["Developer (dev)"]
@@ -23,28 +23,38 @@ flowchart TD
             
             Artifact[".NET Template App Artifact / Image"]
         end
+
+        %% NIEUW: Applicatie draait voorlopig lokaal op de buildserver
+        subgraph LocalHostRuntime ["Lokale Runtime op Buildserver"]
+            TemplateApp["Running .NET Template App (Local)"]
+        end
     end
 
     %% Deployment & Runtime Omgeving
-    subgraph TargetEnv ["Hosting Omgeving (Staging / Productie)"]
-        subgraph AppServer ["Applicatie Server / Container Host"]
-            TemplateApp["Running .NET Template App"]
-            AppDB[("Database / State")]
-        end
-    end
+    %%subgraph TargetEnv ["Hosting Omgeving (Productie)"]
+    %%    subgraph AppServer ["Applicatie Server"]
+    %%        TemplateApp["Running .NET Template App"]
+            %%AppDB[("Database / State")]
+    %%    end
+    %%end
 
     %% Interacties en Dataflows
     Dev -->|"Push code / PR"| StepCheckout
     Ops -->|"Beheert & configureert"| JenkinsMaster
-    Ops -.->|"Monitort & onderhoudt"| TargetEnv
+    %% Ops -.->|"Monitort & onderhoudt"| TargetEnv
 
     JenkinsMaster -->|"Triggert run"| DotNetPipeline
     StepCheckout --> StepRestore --> StepTest --> StepPublish --> Artifact
     
-    Artifact -->|"Deploy artifact / container"| TemplateApp
-    TemplateApp <--> AppDB
+    %% Oorspronkelijke externe deploy in commentaar:
+    %% Artifact -->|"Deploy artifact / container"| TargetEnv
     
-    User -->|"HTTPS / API requests"| TemplateApp
+    %% Aangepast: Directe lokale deploy/start op de buildserver
+    Artifact -->|"Lokale deploy / run"| TemplateApp
+    %%TemplateApp <--> AppDB
+    
+    %% Gebruiker benadert de app direct op de buildserver
+    User -->|"HTTPS / API requests (Buildserver IP/Port)"| TemplateApp
 
     %% Styling
     classDef roleStyle fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
