@@ -1,0 +1,405 @@
+
+---
+- name: Configure monitoringserver
+  hosts: all
+  become: true
+  connection: local
+  gather_facts: true
+
+  vars:
+    prometheus_version: "3.5.0"
+    loki_version: "3.5.0"
+
+  tasks:
+    # ==========================================
+    # PROMETHEUS
+    # ==========================================
+
+    - name: Install required packages
+      ansible.builtin.apt:
+        name:
+          - wget
+          - tar
+          - unzip
+          - gpg
+          - ca-certificates
+          - prometheus-node-exporter
+        state: present
+        update_cache: true
+
+    - name: Create Prometheus user
+      ansible.builtin.user:
+        name: prometheus
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Create Prometheus directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: prometheus
+        group: prometheus
+        mode: "0755"
+      loop:
+        - /etc/prometheus
+        - /var/lib/prometheus
+
+    - name: Download Prometheus
+      ansible.builtin.get_url:
+        url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+        dest: "/tmp/prometheus-{{ prometheus_version }}.tar.gz"
+        mode: "0644"
+
+    - name: Extract Prometheus
+      ansible.builtin.unarchive:
+        src: "/tmp/prometheus-{{ prometheus_version }}.tar.gz"
+        dest: /tmp
+        remote_src: true
+        creates: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/prometheus"
+
+    - name: Install Prometheus binaries
+      ansible.builtin.copy:
+        src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - prometheus
+        - promtool
+      notify: Restart Prometheus
+
+    - name: Configure Prometheus
+      ansible.builtin.copy:
+        dest: /etc/prometheus/prometheus.yml
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+        content: |
+          global:
+            scrape_interval: 15s
+
+          scrape_configs:
+            - job_name: "prometheus"
+              static_configs:
+                - targets: ["localhost:9090"]
+
+            - job_name: "node"
+              static_configs:
+                - targets: ["localhost:9100"]
+                  labels:
+                    host: "monitoringserver"
+      notify: Restart Prometheus
+
+    - name: Configure Prometheus service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/prometheus.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus Monitoring
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          User=prometheus
+          Group=prometheus
+          Type=simple
+          ExecStart=/usr/local/bin/prometheus \
+            --config.file=/etc/prometheus/prometheus.yml \
+            --storage.tsdb.path=/var/lib/prometheus
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart Prometheus
+
+    # ==========================================
+    # NODE EXPORTER
+    # ==========================================
+
+    - name: Enable Node Exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        enabled: true
+        state: started
+
+    # ==========================================
+    # LOKI
+    # ==========================================
+
+    - name: Create Loki user
+      ansible.builtin.user:
+        name: loki
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Create Loki directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: loki
+        group: loki
+        mode: "0755"
+      loop:
+        - /etc/loki
+        - /var/lib/loki
+        - /var/lib/loki/chunks
+        - /var/lib/loki/rules
+
+    - name: Download Loki
+      ansible.builtin.get_url:
+        url: "https://github.com/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip"
+        dest: "/tmp/loki-{{ loki_version }}.zip"
+        mode: "0644"
+
+    - name: Extract Loki
+      ansible.builtin.unarchive:
+        src: "/tmp/loki-{{ loki_version }}.zip"
+        dest: /tmp
+        remote_src: true
+        creates: /tmp/loki-linux-amd64
+
+    - name: Install Loki binary
+      ansible.builtin.copy:
+        src: /tmp/loki-linux-amd64
+        dest: /usr/local/bin/loki
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart Loki
+
+    - name: Configure Loki
+      ansible.builtin.copy:
+        dest: /etc/loki/config.yml
+        owner: root
+        group: loki
+        mode: "0640"
+        content: |
+          auth_enabled: false
+
+          server:
+            http_listen_port: 3100
+
+          common:
+            path_prefix: /var/lib/loki
+            storage:
+              filesystem:
+                chunks_directory: /var/lib/loki/chunks
+                rules_directory: /var/lib/loki/rules
+            replication_factor: 1
+            ring:
+              kvstore:
+                store: inmemory
+
+          schema_config:
+            configs:
+              - from: "2025-01-01"
+                store: tsdb
+                object_store: filesystem
+                schema: v13
+                index:
+                  prefix: index_
+                  period: 24h
+
+          limits_config:
+            allow_structured_metadata: true
+      notify: Restart Loki
+
+    - name: Configure Loki service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/loki.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Loki Log Aggregation
+          After=network.target
+
+          [Service]
+          User=loki
+          Group=loki
+          ExecStart=/usr/local/bin/loki -config.file=/etc/loki/config.yml
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart Loki
+
+    # ==========================================
+    # GRAFANA REPOSITORY
+    # ==========================================
+
+    - name: Create APT keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Download Grafana signing key
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg.key
+        dest: /tmp/grafana.key
+        mode: "0644"
+
+    - name: Install Grafana signing key
+      ansible.builtin.command:
+        cmd: gpg --dearmor --yes -o /etc/apt/keyrings/grafana.gpg /tmp/grafana.key
+      changed_when: true
+
+    - name: Add Grafana APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+        filename: grafana
+        state: present
+
+    # ==========================================
+    # GRAFANA
+    # ==========================================
+
+    - name: Install Grafana
+      ansible.builtin.apt:
+        name:
+          - grafana
+        state: present
+        update_cache: true
+
+    - name: Configure Grafana datasources
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/datasources/monitoring.yml
+        owner: root
+        group: grafana
+        mode: "0640"
+        content: |
+          apiVersion: 1
+
+          datasources:
+            - name: Prometheus
+              type: prometheus
+              access: proxy
+              url: http://localhost:9090
+              isDefault: true
+              editable: true
+
+            - name: Loki
+              type: loki
+              access: proxy
+              url: http://localhost:3100
+              editable: true
+      notify: Restart Grafana
+
+    # ==========================================
+    # GRAFANA ALLOY
+    # ==========================================
+
+    - name: Add Alloy APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+        filename: grafana
+        state: present
+
+    - name: Install Grafana Alloy
+      ansible.builtin.apt:
+        name: alloy
+        state: present
+        update_cache: true
+
+    - name: Allow Alloy to read system logs
+      ansible.builtin.user:
+        name: alloy
+        groups: adm
+        append: true
+
+    - name: Configure Alloy
+      ansible.builtin.copy:
+        dest: /etc/alloy/config.alloy
+        owner: root
+        group: alloy
+        mode: "0640"
+        content: |
+          local.file_match "system_logs" {
+            path_targets = [
+              {
+                __path__ = "/var/log/syslog",
+                job = "syslog",
+                host = "monitoringserver",
+              },
+              {
+                __path__ = "/var/log/auth.log",
+                job = "auth",
+                host = "monitoringserver",
+              },
+            ]
+          }
+
+          loki.source.file "system_logs" {
+            targets = local.file_match.system_logs.targets
+            forward_to = [loki.write.local.receiver]
+          }
+
+          loki.write "local" {
+            endpoint {
+              url = "http://localhost:3100/loki/api/v1/push"
+            }
+          }
+      notify: Restart Alloy
+
+    # ==========================================
+    # START SERVICES
+    # ==========================================
+
+    - name: Enable and start Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Enable and start Loki
+      ansible.builtin.systemd:
+        name: loki
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Enable and start Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        enabled: true
+        state: started
+
+    - name: Enable and start Alloy
+      ansible.builtin.systemd:
+        name: alloy
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart Loki
+      ansible.builtin.systemd:
+        name: loki
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        enabled: true
+        state: restarted
+
+    - name: Restart Alloy
+      ansible.builtin.systemd:
+        name: alloy
+        enabled: true
+        state: restarted
