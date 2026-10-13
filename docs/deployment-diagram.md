@@ -1,7 +1,7 @@
 # Architectuurplan
 
 ```mermaid
-flowchart
+flowchart TD
     %% Rollen / Actoren
     subgraph Rollen ["Rollen & Gebruikers"]
         Dev["Developer (dev)"]
@@ -9,7 +9,7 @@ flowchart
         User["Gebruiker"]
     end
 
-    %% Build & CI/CD Omgeving
+    %% Buildserver (Buiten Acceptatie Omgeving)
     subgraph BuildEnv ["Omgeving: Buildserver"]
         subgraph JenkinsHost ["Jenkins CI Platform"]
             JenkinsMaster["Jenkins Controller / Service"]
@@ -21,47 +21,65 @@ flowchart
                 StepPublish["dotnet publish / container build"]
             end
             
-            Artifact[".NET Template App Artifact / Image"]
-        end
-
-        %% NIEUW: Applicatie draait voorlopig lokaal op de buildserver
-        subgraph LocalHostRuntime ["Lokale Runtime op Buildserver"]
-            TemplateApp["Running .NET Template App (Local)"]
+            Artifact[".NET App Artifact / Image"]
         end
     end
 
-    %% Deployment & Runtime Omgeving
-    %%subgraph TargetEnv ["Hosting Omgeving (Productie)"]
-    %%    subgraph AppServer ["Applicatie Server"]
-    %%        TemplateApp["Running .NET Template App"]
-            %%AppDB[("Database / State")]
-    %%    end
-    %%end
+    %% Acceptatie Omgeving
+    subgraph AcceptanceEnv ["Acceptatie Omgeving"]
+        
+        %% App Server VM
+        subgraph AppServerVM ["AppServer VM"]
+            App["Running .NET App"]
+        end
 
-    %% Interacties en Dataflows
+        %% Databank Server VM
+        subgraph DBServerVM ["DBServer VM"]
+            MariaDB[("MariaDB")]
+        end
+
+        %% Monitoring VM
+        subgraph MonitoringVM ["Monitoring VM"]
+            Prometheus["Prometheus (Metrics Collector)"]
+            Grafana["Grafana (Dashboarding)"]
+            LocalExporter["Node Exporter (Metrics)"]
+        end
+
+    end
+
+    %% Interacties - CI/CD & Deployment
     Dev -->|"Push code / PR"| StepCheckout
     Ops -->|"Beheert & configureert"| JenkinsMaster
-    %% Ops -.->|"Monitort & onderhoudt"| TargetEnv
 
     JenkinsMaster -->|"Triggert run"| DotNetPipeline
     StepCheckout --> StepRestore --> StepTest --> StepPublish --> Artifact
     
-    %% Oorspronkelijke externe deploy in commentaar:
-    %% Artifact -->|"Deploy artifact / container"| TargetEnv
-    
-    %% Aangepast: Directe lokale deploy/start op de buildserver
-    Artifact -->|"Lokale deploy / run"| TemplateApp
-    %%TemplateApp <--> AppDB
-    
-    %% Gebruiker benadert de app direct op de buildserver
-    User -->|"HTTPS / API requests (Buildserver IP/Port)"| TemplateApp
+    %% Deploy van de buildserver naar de appserver in acceptatie
+    Artifact -->|"Deploy artifact / container"| App
+
+    %% Interacties - Applicatie & Database
+    App <-->|"SQL verbinding (Port 3306)"| MariaDB
+
+    %% Interacties - Gebruiker
+    User -->|"HTTPS / API requests"| App
+
+    %% Interacties - Monitoring
+    Prometheus -->|"Scrape eigen metrics"| LocalExporter
+    %%Prometheus -.->|"Scrape app metrics"| App
+    %%Prometheus -.->|"Scrape DB metrics"| MariaDB
+    Grafana -->|"Datasource queries"| Prometheus
+    Ops -->|"Bekijkt dashboards"| Grafana
 
     %% Styling
     classDef roleStyle fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
     classDef buildStyle fill:#fff3e0,stroke:#f57c00,stroke-width:1.5px;
-    classDef runStyle fill:#e8f5e9,stroke:#388e3c,stroke-width:1.5px;
+    classDef appStyle fill:#e8f5e9,stroke:#388e3c,stroke-width:1.5px;
+    classDef dbStyle fill:#e0f2f1,stroke:#00897b,stroke-width:1.5px;
+    classDef monitorStyle fill:#f3e5f5,stroke:#7b1fa2,stroke-width:1.5px;
     
     class Dev,Ops,User roleStyle;
     class JenkinsMaster,StepCheckout,StepRestore,StepTest,StepPublish,Artifact buildStyle;
-    class TemplateApp,AppDB runStyle;
+    class App appStyle;
+    class MariaDB dbStyle;
+    class Prometheus,Grafana,LocalExporter monitorStyle;
 ```
