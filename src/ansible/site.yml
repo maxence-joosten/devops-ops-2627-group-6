@@ -103,3 +103,28 @@
         key: "{{ lookup('pipe', 'ssh-keyscan github.com') }}"
         path: /var/lib/jenkins/.ssh/known_hosts
         state: present
+
+    - name: Copy encrypted Ops-repo SSH private key for Jenkins
+      copy:
+        src: ops_repo_key
+        dest: /var/lib/jenkins/.ssh/id_ed25519_ops
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
+
+    - name: Create Jenkins SSH config for multiple repositories
+      copy:
+        dest: /var/lib/jenkins/.ssh/config
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
+        content: |
+          Host github.com-ops
+              HostName github.com
+              User git
+              IdentityFile /var/lib/jenkins/.ssh/id_ed25519_ops
+
+          Host github.com
+              HostName github.com
+              User git
+              IdentityFile /var/lib/jenkins/.ssh/id_ed25519
