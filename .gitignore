@@ -12,3 +12,6 @@ Thumbs.db
 #Vault
 vault.yml
 src/ansible/vault_pass.txt
+
+
+dotnet-install.sh

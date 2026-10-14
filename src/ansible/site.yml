@@ -49,11 +49,14 @@
       apt:
         deb: /tmp/packages-microsoft-prod.deb
 
-    - name: Install .NET 10 SDK
-      apt:
-        name: dotnet-sdk-10.0
-        state: present
-        update_cache: true
+    - name: Install .NET 10 SDK via Microsoft script
+      shell: |
+        wget https://dot.net/v1/dotnet-install.sh -O dotnet-install.sh
+        chmod +x dotnet-install.sh
+        ./dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet
+        ln -sf /usr/share/dotnet/dotnet /usr/bin/dotnet
+      args:
+        creates: /usr/bin/dotnet
 
     - name: Enable and start Jenkins
       systemd:
