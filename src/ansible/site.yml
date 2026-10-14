@@ -1,13 +1,9 @@
 ---
-- name: Configure  buildserver
+- name: Configure buildserver
   hosts: buildserver
   become: true
 
   tasks:
-    # --------------------------------------------------
-    # Basic packages
-    # --------------------------------------------------
-
     - name: Update apt cache
       apt:
         update_cache: true
@@ -24,10 +20,6 @@
           - fontconfig
           - openjdk-21-jre
         state: present
-
-    # --------------------------------------------------
-    # Jenkins repository
-    # --------------------------------------------------
 
     - name: Download Jenkins repository key
       get_url:
@@ -47,10 +39,6 @@
         state: present
         update_cache: true
 
-    # --------------------------------------------------
-    # Microsoft repository
-    # --------------------------------------------------
-
     - name: Download Microsoft package repository
       get_url:
         url: https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb
@@ -61,19 +49,11 @@
       apt:
         deb: /tmp/packages-microsoft-prod.deb
 
-    # --------------------------------------------------
-    # .NET 9
-    # --------------------------------------------------
-
-    - name: Install .NET 9 SDK
+    - name: Install .NET 10 SDK
       apt:
-        name: dotnet-sdk-9.0
+        name: dotnet-sdk-10.0
         state: present
         update_cache: true
-
-    # --------------------------------------------------
-    # Jenkins service
-    # --------------------------------------------------
 
     - name: Enable and start Jenkins
       systemd:
@@ -81,10 +61,6 @@
         enabled: true
         state: started
         daemon_reload: true
-
-    # --------------------------------------------------
-    # Verify installations
-    # --------------------------------------------------
 
     - name: Check Git version
       command: git --version
@@ -101,3 +77,26 @@
         msg:
           - '{{ git_version.stdout }}'
           - '{{ dotnet_version.stdout }}'
+
+    - name: Ensure Jenkins .ssh directory exists
+      file:
+        path: /var/lib/jenkins/.ssh
+        state: directory
+        owner: jenkins
+        group: jenkins
+        mode: '0700'
+
+    - name: Copy encrypted SSH private key for Jenkins
+      copy:
+        src: jenkins_deploy_key
+        dest: /var/lib/jenkins/.ssh/id_ed25519
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
+
+    - name: Add GitHub to known_hosts
+      known_hosts:
+        name: github.com
+        key: "{{ lookup('pipe', 'ssh-keyscan github.com') }}"
+        path: /var/lib/jenkins/.ssh/known_hosts
+        state: present
