@@ -1,7 +1,32 @@
+
 Vagrant.configure("2") do |config|
   config.vm.box = "ubuntu/jammy64"
-  config.vm.synced_folder "../../", "/vagrant", mount_options: ["dmode=755,fmode=644"]
 
+  # Deel de volledige repository met de VM's.
+  # src/test-env/../../ verwijst naar de repository-root.
+  config.vm.synced_folder "../../", "/vagrant",
+    mount_options: ["dmode=755,fmode=644"]
+
+  # ==================================================
+  # Node Exporter op alle servers installeren
+  # ==================================================
+  config.vm.provision "shell", inline: <<-SHELL
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+
+    apt-get update
+    apt-get install -y ansible
+
+    ansible-playbook \
+      -i 'localhost,' \
+      -c local \
+      /vagrant/src/ansible/node-exporter.yml
+  SHELL
+
+
+  # ==================================================
+  # 1. Buildserver
+  # ==================================================
   config.vm.define "buildserver" do |build|
     build.vm.hostname = "buildserver"
     build.vm.network "private_network", ip: "192.168.56.10"
@@ -14,9 +39,9 @@ Vagrant.configure("2") do |config|
     end
 
     build.vm.provision "shell", inline: <<-SHELL
-      apt-get update
-      apt-get install -y ansible
-      tr -d '\r\n" ' < /vagrant/src/ansible/vault_pass.txt > /tmp/vault_pass.txt
+      set -e
+      rm -f /tmp/vault_pass.txt
+      tr -d '\\r\\n" ' < /vagrant/src/ansible/vault_pass.txt > /tmp/vault_pass.txt
       chown vagrant:vagrant /tmp/vault_pass.txt
       chmod 600 /tmp/vault_pass.txt
     SHELL
@@ -25,10 +50,16 @@ Vagrant.configure("2") do |config|
       ansible.playbook = "/vagrant/src/ansible/site.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "buildserver"
-      ansible.raw_arguments = ["--vault-password-file=/tmp/vault_pass.txt"]
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
     end
   end
 
+
+  # ==================================================
+  # 2. Appserver
+  # ==================================================
   config.vm.define "appserver" do |app|
     app.vm.hostname = "appserver"
     app.vm.network "private_network", ip: "192.168.56.20"
@@ -41,6 +72,9 @@ Vagrant.configure("2") do |config|
     end
   end
 
+  # ==================================================
+  # 3. Monitoringserver
+  # ==================================================
   config.vm.define "monitoringserver" do |mon|
     mon.vm.hostname = "monitoringserver"
     mon.vm.network "private_network", ip: "192.168.56.30"
@@ -55,17 +89,25 @@ Vagrant.configure("2") do |config|
     mon.vm.provision "shell", inline: <<-SHELL
       set -e
       export DEBIAN_FRONTEND=noninteractive
+
       apt-get update
       apt-get install -y ansible
-      ansible-playbook -i 'localhost,' -c local /vagrant/src/ansible/monitoring.yml
+
+      ansible-playbook \
+        -i 'localhost,' \
+        -c local \
+        /vagrant/src/ansible/monitoring.yml
     SHELL
   end
 
-  config.vm.define "databankserver" do |mon|
-    mon.vm.hostname = "databankserver"
-    mon.vm.network "private_network", ip: "192.168.56.40"
+  # ==================================================
+  # 4. Databankserver
+  # ==================================================
+  config.vm.define "databankserver" do |db|
+    db.vm.hostname = "databankserver"
+    db.vm.network "private_network", ip: "192.168.56.40"
 
-    mon.vm.provider "virtualbox" do |vb|
+    db.vm.provider "virtualbox" do |vb|
       vb.name = "DEVOPS-databankserver"
       vb.customize ["modifyvm", :id, "--groups", "/DevOps"]
       vb.memory = 2048

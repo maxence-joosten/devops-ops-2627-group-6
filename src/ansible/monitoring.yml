@@ -1,4 +1,4 @@
-
+# Assisted with Chatgpt
 ---
 - name: Configure monitoringserver
   hosts: all
@@ -7,8 +7,8 @@
   gather_facts: true
 
   vars:
-    prometheus_version: "3.5.0"
-    loki_version: "3.5.0"
+    prometheus_version: '3.5.0'
+    loki_version: '3.5.0'
 
   tasks:
     # ==========================================
@@ -36,36 +36,36 @@
 
     - name: Create Prometheus directories
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: '{{ item }}'
         state: directory
         owner: prometheus
         group: prometheus
-        mode: "0755"
+        mode: '0755'
       loop:
         - /etc/prometheus
         - /var/lib/prometheus
 
     - name: Download Prometheus
       ansible.builtin.get_url:
-        url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
-        dest: "/tmp/prometheus-{{ prometheus_version }}.tar.gz"
-        mode: "0644"
+        url: 'https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz'
+        dest: '/tmp/prometheus-{{ prometheus_version }}.tar.gz'
+        mode: '0644'
 
     - name: Extract Prometheus
       ansible.builtin.unarchive:
-        src: "/tmp/prometheus-{{ prometheus_version }}.tar.gz"
+        src: '/tmp/prometheus-{{ prometheus_version }}.tar.gz'
         dest: /tmp
         remote_src: true
-        creates: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/prometheus"
+        creates: '/tmp/prometheus-{{ prometheus_version }}.linux-amd64/prometheus'
 
     - name: Install Prometheus binaries
       ansible.builtin.copy:
-        src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
-        dest: "/usr/local/bin/{{ item }}"
+        src: '/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}'
+        dest: '/usr/local/bin/{{ item }}'
         remote_src: true
         owner: root
         group: root
-        mode: "0755"
+        mode: '0755'
       loop:
         - prometheus
         - promtool
@@ -76,7 +76,7 @@
         dest: /etc/prometheus/prometheus.yml
         owner: prometheus
         group: prometheus
-        mode: "0644"
+        mode: '0644'
         content: |
           global:
             scrape_interval: 15s
@@ -96,7 +96,7 @@
     - name: Configure Prometheus service
       ansible.builtin.copy:
         dest: /etc/systemd/system/prometheus.service
-        mode: "0644"
+        mode: '0644'
         content: |
           [Unit]
           Description=Prometheus Monitoring
@@ -139,11 +139,11 @@
 
     - name: Create Loki directories
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: '{{ item }}'
         state: directory
         owner: loki
         group: loki
-        mode: "0755"
+        mode: '0755'
       loop:
         - /etc/loki
         - /var/lib/loki
@@ -152,13 +152,13 @@
 
     - name: Download Loki
       ansible.builtin.get_url:
-        url: "https://github.com/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip"
-        dest: "/tmp/loki-{{ loki_version }}.zip"
-        mode: "0644"
+        url: 'https://github.com/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip'
+        dest: '/tmp/loki-{{ loki_version }}.zip'
+        mode: '0644'
 
     - name: Extract Loki
       ansible.builtin.unarchive:
-        src: "/tmp/loki-{{ loki_version }}.zip"
+        src: '/tmp/loki-{{ loki_version }}.zip'
         dest: /tmp
         remote_src: true
         creates: /tmp/loki-linux-amd64
@@ -170,7 +170,7 @@
         remote_src: true
         owner: root
         group: root
-        mode: "0755"
+        mode: '0755'
       notify: Restart Loki
 
     - name: Configure Loki
@@ -178,7 +178,7 @@
         dest: /etc/loki/config.yml
         owner: root
         group: loki
-        mode: "0640"
+        mode: '0640'
         content: |
           auth_enabled: false
 
@@ -213,7 +213,7 @@
     - name: Configure Loki service
       ansible.builtin.copy:
         dest: /etc/systemd/system/loki.service
-        mode: "0644"
+        mode: '0644'
         content: |
           [Unit]
           Description=Loki Log Aggregation
@@ -237,13 +237,13 @@
       ansible.builtin.file:
         path: /etc/apt/keyrings
         state: directory
-        mode: "0755"
+        mode: '0755'
 
     - name: Download Grafana signing key
       ansible.builtin.get_url:
         url: https://apt.grafana.com/gpg.key
         dest: /tmp/grafana.key
-        mode: "0644"
+        mode: '0644'
 
     - name: Install Grafana signing key
       ansible.builtin.command:
@@ -252,7 +252,7 @@
 
     - name: Add Grafana APT repository
       ansible.builtin.apt_repository:
-        repo: "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+        repo: 'deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main'
         filename: grafana
         state: present
 
@@ -272,7 +272,7 @@
         dest: /etc/grafana/provisioning/datasources/monitoring.yml
         owner: root
         group: grafana
-        mode: "0640"
+        mode: '0640'
         content: |
           apiVersion: 1
 
@@ -297,7 +297,7 @@
 
     - name: Add Alloy APT repository
       ansible.builtin.apt_repository:
-        repo: "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+        repo: 'deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main'
         filename: grafana
         state: present
 
@@ -318,7 +318,7 @@
         dest: /etc/alloy/config.alloy
         owner: root
         group: alloy
-        mode: "0640"
+        mode: '0640'
         content: |
           local.file_match "system_logs" {
             path_targets = [
