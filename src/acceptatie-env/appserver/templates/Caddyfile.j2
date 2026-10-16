@@ -1,0 +1,16 @@
+{
+    auto_https disable_redirects
+}
+
+{{ app_domain }} {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            disable_http_challenge
+        }
+    }
+
+    reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
+
+    log
+}

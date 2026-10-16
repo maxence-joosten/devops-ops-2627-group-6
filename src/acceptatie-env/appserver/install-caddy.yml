@@ -1,0 +1,128 @@
+# install-caddy.yml
+# Enkel acceptatie omgeving -> "Plaats en valideer de Caddy-configuratie"
+---
+- name: Installeer en configureer Caddy op de appservers
+  hosts: appservers
+  become: true
+
+  pre_tasks:
+    - name: Controleer of dit een Ubuntu-server is
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+        fail_msg: "Dit playbook is bedoeld voor Ubuntu."
+
+    - name: Controleer of de backendpoort bereikbaar is
+      ansible.builtin.wait_for:
+        host: "{{ app_backend_host }}"
+        port: "{{ app_backend_port }}"
+        timeout: 15
+
+  tasks:
+    - name: Installeer benodigdheden
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - debian-keyring
+          - debian-archive-keyring
+          - apt-transport-https
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Download Caddy signing key
+      ansible.builtin.get_url:
+        url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+        dest: /usr/share/keyrings/caddy-stable.asc
+        owner: root
+        group: root
+        mode: "0644"
+      register: caddy_signing_key
+
+    - name: Controleer of de binaire keyring bestaat
+      ansible.builtin.stat:
+        path: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      register: caddy_keyring
+
+    - name: Maak binaire keyring aan
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --yes
+          - --dearmor
+          - --output
+          - /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+          - /usr/share/keyrings/caddy-stable.asc
+      when: caddy_signing_key.changed or not caddy_keyring.stat.exists
+      changed_when: true
+
+    - name: Maak keyring leesbaar voor APT
+      ansible.builtin.file:
+        path: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Voeg officiële Caddy-repository toe
+      ansible.builtin.get_url:
+        url: https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt
+        dest: /etc/apt/sources.list.d/caddy-stable.list
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Installeer Caddy
+      ansible.builtin.apt:
+        name: caddy
+        state: present
+        update_cache: true
+
+    # ENKEL voor acceptatie omgeving -> testomgeving: bekijken hoe aanpassen
+    - name: Plaats en valideer de Caddy-configuratie
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: caddy
+        mode: "0644"
+        validate: "/usr/bin/caddy validate --config %s --adapter caddyfile"
+      notify: Herlaad Caddy
+
+    - name: Start Caddy en activeer automatisch opstarten
+      ansible.builtin.systemd:
+        name: caddy
+        enabled: true
+        state: started
+
+    - name: Verwerk configuratiewijzigingen
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wacht tot HTTPS met een geldig certificaat werkt
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --output
+          - /dev/null
+          - --connect-timeout
+          - "5"
+          - --max-time
+          - "15"
+          - --resolve
+          - "{{ app_domain }}:443:127.0.0.1"
+          - "https://{{ app_domain }}/"
+      register: caddy_https_check
+      changed_when: false
+      retries: 30
+      delay: 10
+      until: caddy_https_check.rc == 0
+
+  handlers:
+    - name: Herlaad Caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: reloaded
