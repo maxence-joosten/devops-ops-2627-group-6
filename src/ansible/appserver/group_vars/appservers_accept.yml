@@ -1,0 +1,6 @@
+# group_vars/appservers_accept.yml
+---
+caddy_https_enabled: true
+app_domain: "kaag-g01a.app"
+# app_backend_host: "127.0.0.1"
+# app_backend_port: 5000

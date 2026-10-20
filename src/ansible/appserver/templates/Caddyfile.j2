@@ -1,3 +1,4 @@
+{% if caddy_https_enabled | bool %}
 {
     auto_https disable_redirects
 }
@@ -14,3 +15,10 @@
 
     log
 }
+{% else %}
+http://:{{ caddy_http_port }} {
+    reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
+
+    log
+}
+{% endif %}

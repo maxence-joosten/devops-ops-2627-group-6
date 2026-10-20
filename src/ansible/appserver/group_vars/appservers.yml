@@ -1,4 +1,4 @@
-# group_vars/appserver.yml
+# group_vars/appservers.yml
 ---
 app_name: rise
 app_user: rise
@@ -21,3 +21,7 @@ app_manage_environment_file: false
 
 # Gebruik Ansible Vault voor echte wachtwoorden/secrets.
 app_environment: {}
+
+# reverse proxy (Caddy)
+app_backend_host: "127.0.0.1"
+app_backend_port: 5000

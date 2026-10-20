@@ -1,0 +1,3 @@
+# group_vars/appserver_test.yml
+---
+caddy_http_port: 80

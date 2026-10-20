@@ -1,5 +1,4 @@
 # install-caddy.yml
-# Enkel acceptatie omgeving -> "Plaats en valideer de Caddy-configuratie"
 ---
 - name: Installeer en configureer Caddy op de appservers
   hosts: appservers
@@ -17,6 +16,27 @@
         host: "{{ app_backend_host }}"
         port: "{{ app_backend_port }}"
         timeout: 15
+    
+    - name: Controleer of HTTPS-keuze is ingesteld
+      ansible.builtin.assert:
+        that:
+          - caddy_https_enabled is defined
+        fail_msg: "Definieer caddy_https_enabled in de groepsvariabelen."
+
+    - name: Controleer domeinnaam voor HTTPS
+      ansible.builtin.assert:
+        that:
+          - app_domain is defined
+          - (app_domain | default('') | length) > 0
+        fail_msg: "Voor HTTPS is app_domain verplicht."
+      when: caddy_https_enabled | bool
+
+    - name: Controleer HTTP-poort voor lokale omgeving
+      ansible.builtin.assert:
+        that:
+          - caddy_http_port is defined
+        fail_msg: "Voor lokaal HTTP is caddy_http_port verplicht."
+      when: not (caddy_https_enabled | bool)
 
   tasks:
     - name: Installeer benodigdheden
@@ -100,7 +120,27 @@
     - name: Verwerk configuratiewijzigingen
       ansible.builtin.meta: flush_handlers
 
-    - name: Wacht tot HTTPS met een geldig certificaat werkt
+    - name: Controleer HTTP op lokale server
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --output
+          - /dev/null
+          - --connect-timeout
+          - "5"
+          - --max-time
+          - "15"
+          - "http://127.0.0.1:{{ caddy_http_port }}/"
+      register: caddy_http_check
+      changed_when: false
+      retries: 10
+      delay: 3
+      until: caddy_http_check.rc == 0
+      when: not (caddy_https_enabled | bool)
+      
+    - name: Controleer HTTPS met geldig certificaat op cloudserver
       ansible.builtin.command:
         argv:
           - curl
@@ -120,6 +160,7 @@
       retries: 30
       delay: 10
       until: caddy_https_check.rc == 0
+      when: caddy_https_enabled | bool
 
   handlers:
     - name: Herlaad Caddy
