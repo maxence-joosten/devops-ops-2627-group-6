@@ -49,7 +49,7 @@ Vagrant.configure("2") do |config|
     build.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/site.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
-      ansible.limit = "buildserver"
+      ansible.limit = "buildserver_test"
       ansible.raw_arguments = [
         "--vault-password-file=/tmp/vault_pass.txt"
       ]
@@ -73,7 +73,7 @@ Vagrant.configure("2") do |config|
     app.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/appserver.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
-      ansible.limit = "appserver"
+      ansible.limit = "appserver_test"
     end
   end
 
@@ -91,18 +91,23 @@ Vagrant.configure("2") do |config|
       vb.cpus = 2
     end
 
-    mon.vm.provision "shell", inline: <<-SHELL
-      set -e
-      export DEBIAN_FRONTEND=noninteractive
+    # mon.vm.provision "shell", inline: <<-SHELL
+    #   set -e
+    #   export DEBIAN_FRONTEND=noninteractive
 
-      apt-get update
-      apt-get install -y ansible
+    #   apt-get update
+    #   apt-get install -y ansible
 
-      ansible-playbook \
-        -i 'localhost,' \
-        -c local \
-        /vagrant/src/ansible/monitoring.yml
-    SHELL
+    #   ansible-playbook \
+    #     -i 'localhost,' \
+    #     -c local \
+    #     /vagrant/src/ansible/monitoring.yml
+    # SHELL
+    mon.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/monitoring.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "monitoringserver_test"
+    end
   end
 
   # ==================================================
@@ -122,7 +127,7 @@ Vagrant.configure("2") do |config|
     db.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/database.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
-      ansible.limit = "databankserver"
+      ansible.limit = "databankserver_test"
     end
   end
 end
