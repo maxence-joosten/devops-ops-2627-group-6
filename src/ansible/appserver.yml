@@ -84,13 +84,9 @@
 
           Environment=ASPNETCORE_ENVIRONMENT=Production
           Environment=DOTNET_NOLOGO=true
+          Environment="ConnectionStrings__DatabaseConnection=Server=192.168.56.40;Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;"
 
           Restart=on-failure
-          RestartSec=5
-          KillSignal=SIGTERM
-          TimeoutStopSec=30
-
-          SyslogIdentifier=rise
 
           [Install]
           WantedBy=multi-user.target
