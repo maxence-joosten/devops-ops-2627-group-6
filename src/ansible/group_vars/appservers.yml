@@ -1,0 +1,27 @@
+# group_vars/appservers.yml
+---
+app_name: rise
+app_user: rise
+deploy_user: deploy
+
+app_root: /opt/rise
+app_state_directory: /var/lib/rise
+app_config_directory: /etc/rise
+
+app_dll: Rise.Server.dll
+app_bind_url: "http://127.0.0.1:5000"
+
+# Laat leeg als je de publieke Jenkins-key later toevoegt.
+# Vul hier nooit de private key in.
+jenkins_deploy_public_key: ""
+
+# Bestaande runtimeconfiguratie wordt standaard niet overschreven.
+# Zet dit op true als je dit bestand bewust met Ansible wilt beheren.
+app_manage_environment_file: false
+
+# Gebruik Ansible Vault voor echte wachtwoorden/secrets.
+app_environment: {}
+
+# reverse proxy (Caddy)
+app_backend_host: "127.0.0.1"
+app_backend_port: 5000
