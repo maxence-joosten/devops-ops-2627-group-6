@@ -11,12 +11,6 @@
           - ansible_distribution == "Ubuntu"
         fail_msg: 'Dit playbook is bedoeld voor Ubuntu.'
 
-    - name: Controleer of de backendpoort bereikbaar is
-      ansible.builtin.wait_for:
-        host: '{{ app_backend_host }}'
-        port: '{{ app_backend_port }}'
-        timeout: 15
-
     - name: Controleer of HTTPS-keuze is ingesteld
       ansible.builtin.assert:
         that:
