@@ -1,6 +1,6 @@
 ---
 - name: Configure buildserver
-  hosts: buildserver
+  hosts: buildservers
   become: true
 
   tasks:
@@ -19,6 +19,7 @@
           - ca-certificates
           - fontconfig
           - openjdk-21-jre
+          - rsync
         state: present
 
     - name: Download Jenkins repository key
@@ -68,22 +69,6 @@
         state: started
         daemon_reload: true
 
-    - name: Check Git version
-      command: git --version
-      register: git_version
-      changed_when: false
-
-    - name: Check .NET version
-      command: dotnet --version
-      register: dotnet_version
-      changed_when: false
-
-    - name: Display installed versions
-      debug:
-        msg:
-          - '{{ git_version.stdout }}'
-          - '{{ dotnet_version.stdout }}'
-
     - name: Ensure Jenkins .ssh directory exists
       file:
         path: /var/lib/jenkins/.ssh
@@ -92,10 +77,26 @@
         group: jenkins
         mode: '0700'
 
-    - name: Copy encrypted SSH private key for Jenkins
+    - name: Copy encrypted SSH private key for Jenkins (Dev repo)
       copy:
         src: jenkins_deploy_key
         dest: /var/lib/jenkins/.ssh/id_ed25519
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
+
+    - name: Copy encrypted Ops-repo SSH private key for Jenkins
+      copy:
+        src: ops_repo_key
+        dest: /var/lib/jenkins/.ssh/id_ed25519_ops
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
+
+    - name: Copy encrypted Appserver SSH private key for Jenkins deployment
+      copy:
+        src: jenkins_to_app_key
+        dest: /var/lib/jenkins/.ssh/id_ed25519_app
         owner: jenkins
         group: jenkins
         mode: '0600'
@@ -106,16 +107,10 @@
         key: "{{ lookup('pipe', 'ssh-keyscan github.com') }}"
         path: /var/lib/jenkins/.ssh/known_hosts
         state: present
-
-    - name: Copy encrypted Ops-repo SSH private key for Jenkins
-      copy:
-        src: ops_repo_key
-        dest: /var/lib/jenkins/.ssh/id_ed25519_ops
         owner: jenkins
         group: jenkins
-        mode: '0600'
 
-    - name: Create Jenkins SSH config for multiple repositories
+    - name: Create Jenkins SSH config for multiple repositories and appserver
       copy:
         dest: /var/lib/jenkins/.ssh/config
         owner: jenkins
@@ -131,3 +126,8 @@
               HostName github.com
               User git
               IdentityFile /var/lib/jenkins/.ssh/id_ed25519
+
+          Host appserver 192.168.56.20 4.211.168.241
+              User ops
+              IdentityFile /var/lib/jenkins/.ssh/id_ed25519_app
+              StrictHostKeyChecking no
