@@ -1,25 +1,51 @@
 pipeline {
     agent any
+
+    environment {
+        APPSERVER_IP = '192.168.56.20'
+        DBSERVER_IP  = '192.168.56.40'
+        PUBLISH_DIR  = '/home/ops/rise-publish'
+    }
+
     stages {
         stage('Checkout Ops Repository') {
             steps {
-                git branch: 'main', 
+                git branch: 'main',
                     url: 'git@github.com-ops:HOGENT-RISE/devops-ops-2627-group-6.git'
             }
         }
+
         stage('Checkout Developer Code') {
             steps {
-                git branch: 'production', 
-                    credentialsId: 'deployment-key-dev-repo', 
+                git branch: 'production',
+                    credentialsId: 'deployment-key-dev-repo',
                     url: 'git@github.com:HOGENT-RISE/rise-dev-group-1.git'
             }
         }
+
         stage('Build') {
             steps {
                 dir('src/Rise.Server') {
                     sh 'dotnet restore'
-                    sh 'dotnet build --no-restore'
+                    sh 'dotnet build --no-restore -c Release'
                 }
+            }
+        }
+
+        stage('Publish') {
+            steps {
+                dir('src/Rise.Server') {
+                    sh 'dotnet publish --no-build -c Release -o ./publish'
+                }
+            }
+        }
+
+        stage('Deploy to Appserver') {
+            steps {
+                sh """
+                    rsync -avz --delete src/Rise.Server/publish/ ops@${APPSERVER_IP}:${PUBLISH_DIR}/
+                    ssh ops@${APPSERVER_IP} "sudo systemctl restart rise.service"
+                """
             }
         }
     }
