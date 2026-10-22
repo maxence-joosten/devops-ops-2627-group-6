@@ -1,3 +1,4 @@
+---
 - name: Configure ASP.NET Core application on appserver
   hosts: appservers
   become: true
@@ -9,6 +10,35 @@
         system: true
         shell: /bin/bash
         create_home: true
+
+    - name: Install rsync for deployments
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: Create publish directory for the application
+      ansible.builtin.file:
+        path: /home/ops/rise-publish
+        state: directory
+        owner: ops
+        group: ops
+        mode: '0755'
+
+    - name: Authorize Jenkins SSH key for user 'ops'
+      ansible.posix.authorized_key:
+        user: ops
+        state: present
+        key: "{{ lookup('file', 'jenkins_to_app_key.pub') }}"
+
+    - name: Allow 'ops' user to restart rise.service without password
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/ops-rise
+        owner: root
+        group: root
+        mode: '0440'
+        content: |
+          ops ALL=(ALL) NOPASSWD: /bin/systemctl restart rise, /bin/systemctl restart rise.service, /bin/systemctl status rise
 
     - name: Download Microsoft package repository
       ansible.builtin.get_url:
@@ -64,21 +94,25 @@
 
           [Install]
           WantedBy=multi-user.target
-      notify: Reload and restart rise service
+      notify: Reload rise service
 
-    - name: Ensure rise service is enabled and started
+    - name: Check if Rise.Server.dll is already deployed
+      ansible.builtin.stat:
+        path: /home/ops/rise-publish/Rise.Server.dll
+      register: rise_dll
+
+    - name: Ensure rise service is enabled (and started if deployed)
       ansible.builtin.systemd:
         name: rise
         enabled: true
-        state: started
+        state: "{{ 'started' if rise_dll.stat.exists else 'stopped' }}"
         daemon_reload: true
 
   handlers:
-    - name: Reload and restart rise service
+    - name: Reload rise service
       ansible.builtin.systemd:
         name: rise
         daemon_reload: true
-        state: restarted
 
 - name: Installeer en configureer Caddy
   ansible.builtin.import_playbook: appserver/install-caddy.yml
