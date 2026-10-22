@@ -9,33 +9,33 @@
       ansible.builtin.assert:
         that:
           - ansible_distribution == "Ubuntu"
-        fail_msg: "Dit playbook is bedoeld voor Ubuntu."
+        fail_msg: 'Dit playbook is bedoeld voor Ubuntu.'
 
     - name: Controleer of de backendpoort bereikbaar is
       ansible.builtin.wait_for:
-        host: "{{ app_backend_host }}"
-        port: "{{ app_backend_port }}"
+        host: '{{ app_backend_host }}'
+        port: '{{ app_backend_port }}'
         timeout: 15
-    
+
     - name: Controleer of HTTPS-keuze is ingesteld
       ansible.builtin.assert:
         that:
           - caddy_https_enabled is defined
-        fail_msg: "Definieer caddy_https_enabled in de groepsvariabelen."
+        fail_msg: 'Definieer caddy_https_enabled in de groepsvariabelen.'
 
     - name: Controleer domeinnaam voor HTTPS
       ansible.builtin.assert:
         that:
           - app_domain is defined
           - (app_domain | default('') | length) > 0
-        fail_msg: "Voor HTTPS is app_domain verplicht."
+        fail_msg: 'Voor HTTPS is app_domain verplicht.'
       when: caddy_https_enabled | bool
 
     - name: Controleer HTTP-poort voor lokale omgeving
       ansible.builtin.assert:
         that:
           - caddy_http_port is defined
-        fail_msg: "Voor lokaal HTTP is caddy_http_port verplicht."
+        fail_msg: 'Voor lokaal HTTP is caddy_http_port verplicht.'
       when: not (caddy_https_enabled | bool)
 
   tasks:
@@ -58,7 +58,7 @@
         dest: /usr/share/keyrings/caddy-stable.asc
         owner: root
         group: root
-        mode: "0644"
+        mode: '0644'
       register: caddy_signing_key
 
     - name: Controleer of de binaire keyring bestaat
@@ -84,7 +84,7 @@
         path: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
         owner: root
         group: root
-        mode: "0644"
+        mode: '0644'
 
     - name: Voeg officiële Caddy-repository toe
       ansible.builtin.get_url:
@@ -92,7 +92,7 @@
         dest: /etc/apt/sources.list.d/caddy-stable.list
         owner: root
         group: root
-        mode: "0644"
+        mode: '0644'
 
     - name: Installeer Caddy
       ansible.builtin.apt:
@@ -107,8 +107,8 @@
         dest: /etc/caddy/Caddyfile
         owner: root
         group: caddy
-        mode: "0644"
-        validate: "/usr/bin/caddy validate --config %s --adapter caddyfile"
+        mode: '0644'
+        validate: '/usr/bin/caddy validate --config %s --adapter caddyfile'
       notify: Herlaad Caddy
 
     - name: Start Caddy en activeer automatisch opstarten
@@ -129,17 +129,17 @@
           - --output
           - /dev/null
           - --connect-timeout
-          - "5"
+          - '5'
           - --max-time
-          - "15"
-          - "http://127.0.0.1:{{ caddy_http_port }}/"
+          - '15'
+          - 'http://127.0.0.1:{{ caddy_http_port }}/'
       register: caddy_http_check
       changed_when: false
       retries: 10
       delay: 3
       until: caddy_http_check.rc == 0
       when: not (caddy_https_enabled | bool)
-      
+
     - name: Controleer HTTPS met geldig certificaat op cloudserver
       ansible.builtin.command:
         argv:
@@ -149,12 +149,12 @@
           - --output
           - /dev/null
           - --connect-timeout
-          - "5"
+          - '5'
           - --max-time
-          - "15"
+          - '15'
           - --resolve
-          - "{{ app_domain }}:443:127.0.0.1"
-          - "https://{{ app_domain }}/"
+          - '{{ app_domain }}:443:127.0.0.1'
+          - 'https://{{ app_domain }}/'
       register: caddy_https_check
       changed_when: false
       retries: 30

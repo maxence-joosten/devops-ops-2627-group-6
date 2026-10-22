@@ -88,9 +88,18 @@
 
             - job_name: "node"
               static_configs:
-                - targets: ["localhost:9100"]
+                - targets: ["192.168.56.10:9100"]
+                  labels:
+                    host: "buildserver"
+                - targets: ["192.168.56.20:9100"]
+                  labels:
+                    host: "appserver"
+                - targets: ["192.168.56.30:9100"]
                   labels:
                     host: "monitoringserver"
+                - targets: ["192.168.56.40:9100"]
+                  labels:
+                    host: "databankserver"
       notify: Restart Prometheus
 
     - name: Configure Prometheus service
@@ -289,6 +298,46 @@
               access: proxy
               url: http://localhost:3100
               editable: true
+      notify: Restart Grafana
+
+    # ==========================================
+    # GRAFANA DASHBOARD 1860
+    # ==========================================
+
+    - name: Create Grafana dashboards directory
+      ansible.builtin.file:
+        path: /var/lib/grafana/dashboards
+        state: directory
+        owner: grafana
+        group: grafana
+        mode: '0755'
+
+    - name: Download Node Exporter Full dashboard
+      ansible.builtin.get_url:
+        url: https://grafana.com/api/dashboards/1860/revisions/latest/download
+        dest: /var/lib/grafana/dashboards/node-exporter-full.json
+        owner: grafana
+        group: grafana
+        mode: '0644'
+      notify: Restart Grafana
+
+    - name: Configure Grafana dashboard provisioning
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/dashboards/node-exporter.yml
+        owner: root
+        group: grafana
+        mode: '0644'
+        content: |
+          apiVersion: 1
+          providers:
+            - name: Node Exporter
+              orgId: 1
+              folder: ''
+              type: file
+              disableDeletion: false
+              editable: true
+              options:
+                path: /var/lib/grafana/dashboards
       notify: Restart Grafana
 
     # ==========================================
