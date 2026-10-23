@@ -80,9 +80,9 @@
           Group=ops
 
           WorkingDirectory=/home/ops/rise-publish
-          ExecStart=/usr/bin/dotnet /home/ops/rise-publish/Rise.Server.dll --urls http://127.0.0.1:5000
+          ExecStart=/usr/bin/dotnet /home/ops/rise-publish/Rise.Server.dll --environment Development --urls http://127.0.0.1:5000
 
-          Environment=ASPNETCORE_ENVIRONMENT=Production
+          Environment=ASPNETCORE_ENVIRONMENT=Development
           Environment=DOTNET_NOLOGO=true
           Environment="ConnectionStrings__DatabaseConnection=Server=192.168.56.40;Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;"
 
