@@ -1,0 +1,141 @@
+--- #Assisted by chatgpt
+- name: Configure database logging and Alloy
+  hosts: all
+  become: true
+  connection: local
+  gather_facts: true
+
+  tasks:
+    # Grafana APT repository
+    - name: Install required packages
+      ansible.builtin.apt:
+        name:
+          - gpg
+          - wget
+          - ca-certificates
+        state: present
+        update_cache: true
+
+    - name: Create APT keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: '0755'
+
+    - name: Download Grafana signing key
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg-full.key
+        dest: /etc/apt/keyrings/grafana.asc
+        mode: '0644'
+
+    - name: Add Grafana APT repository
+      ansible.builtin.apt_repository:
+        repo: 'deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main'
+        filename: grafana
+        state: present
+
+    # MariaDB logging
+    - name: Configure MariaDB logs
+      ansible.builtin.copy:
+        dest: /etc/mysql/mariadb.conf.d/60-logging.cnf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [mariadb]
+          general_log = ON
+          general_log_file = /var/lib/mysql/databankserver.log
+          slow_query_log = ON
+          slow_query_log_file = /var/lib/mysql/databankserver-slow.log
+          long_query_time = 1
+          log_output = FILE
+          log_error = /var/log/mysql/mariadb-error.log
+      notify: Restart MariaDB
+
+    # Install Alloy
+    - name: Install Grafana Alloy
+      ansible.builtin.apt:
+        name: alloy
+        state: present
+        update_cache: true
+
+    - name: Allow Alloy to read MariaDB logs
+      ansible.builtin.user:
+        name: alloy
+        groups:
+          - mysql
+          - adm
+        append: true
+
+    # Alloy configuration
+    - name: Configure Alloy for MariaDB logs
+      ansible.builtin.copy:
+        dest: /etc/alloy/config.alloy
+        owner: root
+        group: alloy
+        mode: '0640'
+        content: |
+          local.file_match "mariadb_general" {
+            path_targets = [{
+              __path__ = "/var/lib/mysql/databankserver.log",
+              job = "mariadb_general",
+              host = "databankserver",
+            }]
+          }
+
+          loki.source.file "mariadb_general" {
+            targets = local.file_match.mariadb_general.targets
+            forward_to = [loki.write.remote.receiver]
+          }
+
+          local.file_match "mariadb_slow" {
+            path_targets = [{
+              __path__ = "/var/lib/mysql/databankserver-slow.log",
+              job = "mariadb_slow",
+              host = "databankserver",
+            }]
+          }
+
+          loki.source.file "mariadb_slow" {
+            targets = local.file_match.mariadb_slow.targets
+            forward_to = [loki.write.remote.receiver]
+          }
+
+          local.file_match "mariadb_error" {
+            path_targets = [{
+              __path__ = "/var/log/mysql/mariadb-error.log",
+              job = "mariadb_error",
+              host = "databankserver",
+            }]
+          }
+
+          loki.source.file "mariadb_error" {
+            targets = local.file_match.mariadb_error.targets
+            forward_to = [loki.write.remote.receiver]
+          }
+
+          loki.write "remote" {
+            endpoint {
+              url = "http://192.168.56.30:3100/loki/api/v1/push"
+            }
+          }
+      notify: Restart Alloy
+
+    # Services
+    - name: Enable and start Alloy
+      ansible.builtin.systemd:
+        name: alloy
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart MariaDB
+      ansible.builtin.systemd:
+        name: mariadb
+        state: restarted
+
+    - name: Restart Alloy
+      ansible.builtin.systemd:
+        name: alloy
+        enabled: true
+        state: restarted

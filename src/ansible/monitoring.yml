@@ -8,7 +8,7 @@
 
   vars:
     prometheus_version: '3.5.0'
-    loki_version: '3.5.0'
+    loki_version: '3.5.12'
 
   tasks:
     # ==========================================
@@ -100,6 +100,9 @@
                 - targets: ["192.168.56.40:9100"]
                   labels:
                     host: "databankserver"
+            - job_name: "mariadb"
+              static_configs:
+                - targets: ["192.168.56.40:9104"]
       notify: Restart Prometheus
 
     - name: Configure Prometheus service
@@ -295,6 +298,7 @@
 
             - name: Loki
               type: loki
+              uid: loki
               access: proxy
               url: http://localhost:3100
               editable: true
@@ -338,6 +342,111 @@
               editable: true
               options:
                 path: /var/lib/grafana/dashboards
+      notify: Restart Grafana
+
+    - name: Create MariaDB logs dashboard
+      ansible.builtin.copy:
+        dest: /var/lib/grafana/dashboards/mariadb-logs.json
+        owner: grafana
+        group: grafana
+        mode: '0644'
+        content: |
+          {
+            "uid": "mariadb-logs",
+            "title": "MariaDB Logs",
+            "tags": ["mariadb", "logs"],
+            "timezone": "browser",
+            "schemaVersion": 39,
+            "version": 1,
+            "refresh": "10s",
+            "time": {
+              "from": "now-1h",
+              "to": "now"
+            },
+            "panels": [
+              {
+                "id": 1,
+                "title": "MariaDB General Log",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 9,
+                  "w": 24,
+                  "x": 0,
+                  "y": 0
+                },
+                "targets": [
+                  {
+                    "expr": "{job=\"mariadb_general\"}",
+                    "refId": "A"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "wrapLogMessage": true,
+                  "sortOrder": "Descending"
+                }
+              },
+              {
+                "id": 2,
+                "title": "MariaDB Slow Queries",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 9,
+                  "w": 24,
+                  "x": 0,
+                  "y": 9
+                },
+                "targets": [
+                  {
+                    "expr": "{job=\"mariadb_slow\"}",
+                    "refId": "A"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "wrapLogMessage": true,
+                  "sortOrder": "Descending"
+                }
+              },
+              {
+                "id": 3,
+                "title": "MariaDB Errors",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 9,
+                  "w": 24,
+                  "x": 0,
+                  "y": 18
+                },
+                "targets": [
+                  {
+                    "expr": "{job=\"mariadb_error\"}",
+                    "refId": "A"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "wrapLogMessage": true,
+                  "sortOrder": "Descending"
+                }
+              }
+            ]
+          }
       notify: Restart Grafana
 
     # ==========================================
