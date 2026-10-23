@@ -48,5 +48,20 @@ pipeline {
                 """
             }
         }
+
+        stage('Seed Database') {
+            steps {
+                sh """
+                    echo "Starting database seeding on ${DBSERVER_IP}..."
+                    for sql_file in src/Rise.Persistence/SeedData/*.sql; do
+                        if [ -f "\$sql_file" ]; then
+                            echo "Executing \$sql_file..."
+                            mysql -h ${DBSERVER_IP} -u Rise -pDevOps kaagent < "\$sql_file"
+                        fi
+                    done
+                    echo "Database seeding completed successfully!"
+                """
+            }
+        }
     }
 }
