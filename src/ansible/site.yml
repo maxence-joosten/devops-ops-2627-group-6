@@ -136,3 +136,12 @@
               User ops
               IdentityFile /var/lib/jenkins/.ssh/id_ed25519_app
               StrictHostKeyChecking no
+
+    - name: Wait for automatic system updates / apt locks to clear
+      shell: while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 3; done
+      changed_when: false
+
+    - name: Ensure mysql-client is installed for database seeding
+      apt:
+        name: mysql-client
+        state: present
