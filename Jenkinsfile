@@ -49,32 +49,6 @@ pipeline {
             }
         }
 
-        stage('Seed Database') {
-            steps {
-                dir('src/Rise.Server') {
-                    sh """
-                        echo "Installing/Updating dotnet-ef tool..."
-                        export PATH="\$PATH:/var/lib/jenkins/.dotnet/tools"
-                        dotnet tool install --global dotnet-ef --version 10.0.12 || dotnet tool update --global dotnet-ef --version 10.0.12
-                        
-                        echo "Applying EF Core migrations..."
-                        dotnet-ef database update \
-                            --connection "Server=${DBSERVER_IP};Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;" \
-                            --project ../Rise.Persistence/Rise.Persistence.csproj \
-                            --startup-project ../Rise.Persistence/Rise.Persistence.csproj
-                    """
-                }
-                sh """
-                    echo "Starting database seeding on ${DBSERVER_IP}..."
-                    for sql_file in src/Rise.Persistence/SeedData/*.sql; do
-                        if [ -f "\$sql_file" ]; then
-                            echo "Executing \$sql_file..."
-                            mysql -h ${DBSERVER_IP} -u Rise -pDevOps kaagent < "\$sql_file"
-                        fi
-                    done
-                    echo "Database seeding completed successfully!"
-                """
-            }
-        }
+        
     }
 }
