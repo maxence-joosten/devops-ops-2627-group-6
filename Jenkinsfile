@@ -54,11 +54,14 @@ pipeline {
                 dir('src/Rise.Server') {
                     sh """
                         echo "Installing/Updating dotnet-ef tool..."
-                        export PATH="$PATH:/var/lib/jenkins/.dotnet/tools"
-                        dotnet tool install --global dotnet-ef --version 10.0.0 || dotnet tool update --global dotnet-ef --version 10.0.0
+                        export PATH="\$PATH:/var/lib/jenkins/.dotnet/tools"
+                        dotnet tool install --global dotnet-ef --version 10.0.12 || dotnet tool update --global dotnet-ef --version 10.0.12
                         
                         echo "Applying EF Core migrations..."
-                        dotnet-ef database update --connection "Server=${DBSERVER_IP};Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;" --project ../Rise.Persistence/Rise.Persistence.csproj --startup-project Rise.Server.csproj
+                        dotnet-ef database update \
+                            --connection "Server=${DBSERVER_IP};Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;" \
+                            --project ../Rise.Persistence/Rise.Persistence.csproj \
+                            --startup-project ../Rise.Persistence/Rise.Persistence.csproj
                     """
                 }
                 sh """
