@@ -51,6 +51,12 @@ pipeline {
 
         stage('Seed Database') {
             steps {
+                dir('src/Rise.Server') {
+                    sh """
+                        echo "Applying EF Core migrations..."
+                        dotnet ef database update --connection "Server=${DBSERVER_IP};Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;"
+                    """
+                }
                 sh """
                     echo "Starting database seeding on ${DBSERVER_IP}..."
                     for sql_file in src/Rise.Persistence/SeedData/*.sql; do
