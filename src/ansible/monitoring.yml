@@ -449,6 +449,192 @@
           }
       notify: Restart Grafana
 
+    - name: Create Caddy webserver logs dashboard
+      ansible.builtin.copy:
+        dest: /var/lib/grafana/dashboards/webserver-logs.json
+        owner: grafana
+        group: grafana
+        mode: '0644'
+        content: |
+          {
+            "uid": "webserver-logs",
+            "title": "Applicatie / Webserver logs",
+            "tags": [
+              "webserver",
+              "caddy",
+              "loki"
+            ],
+            "timezone": "browser",
+            "schemaVersion": 39,
+            "version": 1,
+            "refresh": "10s",
+            "time": {
+              "from": "now-15m",
+              "to": "now"
+            },
+            "panels": [
+              {
+                "id": 1,
+                "title": "Recente webserverlogs",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 10,
+                  "w": 24,
+                  "x": 0,
+                  "y": 0
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "{job=\"webserver\"}",
+                    "queryType": "range"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "showCommonLabels": false,
+                  "wrapLogMessage": true,
+                  "prettifyLogMessage": false,
+                  "enableLogDetails": true,
+                  "sortOrder": "Descending",
+                  "dedupStrategy": "none"
+                }
+              },
+              {
+                "id": 2,
+                "title": "HTTP-fouten (status >= 400)",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 9,
+                  "w": 16,
+                  "x": 0,
+                  "y": 10
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "{job=\"webserver\"} | json | status >= 400",
+                    "queryType": "range"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "showCommonLabels": false,
+                  "wrapLogMessage": true,
+                  "enableLogDetails": true,
+                  "sortOrder": "Descending",
+                  "dedupStrategy": "none"
+                }
+              },
+              {
+                "id": 3,
+                "title": "Aantal requests (laatste 5 minuten)",
+                "type": "stat",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 9,
+                  "w": 8,
+                  "x": 16,
+                  "y": 10
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "sum(count_over_time({job=\"webserver\"}[5m]))",
+                    "queryType": "range",
+                    "instant": true
+                  }
+                ],
+                "fieldConfig": {
+                  "defaults": {
+                    "unit": "short",
+                    "decimals": 0
+                  },
+                  "overrides": []
+                },
+                "options": {
+                  "reduceOptions": {
+                    "calcs": [
+                      "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                  },
+                  "orientation": "auto",
+                  "textMode": "auto",
+                  "colorMode": "value",
+                  "graphMode": "area",
+                  "justifyMode": "auto"
+                }
+              },
+              {
+                "id": 4,
+                "title": "HTTP-fouten (laatste 5 minuten)",
+                "type": "stat",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 9,
+                  "w": 8,
+                  "x": 8,
+                  "y": 10
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "sum(count_over_time({job=\"webserver\"} | json | status >= 400 [5m]))",
+                    "queryType": "range",
+                    "instant": true
+                  }
+                ],
+                "fieldConfig": {
+                  "defaults": {
+                    "unit": "short",
+                    "decimals": 0
+                  },
+                  "overrides": []
+                },
+                "options": {
+                  "reduceOptions": {
+                    "calcs": [
+                      "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                  },
+                  "orientation": "auto",
+                  "textMode": "auto",
+                  "colorMode": "value",
+                  "graphMode": "area",
+                  "justifyMode": "auto"
+                }
+              }
+            ],
+            "templating": {
+              "list": []
+            },
+            "annotations": {
+              "list": []
+            },
+            "links": []
+          }
+      notify: Restart Grafana
+
     # ==========================================
     # GRAFANA ALLOY
     # ==========================================
