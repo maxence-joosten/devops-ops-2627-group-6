@@ -126,7 +126,7 @@
                 - targets: ["192.168.56.40:9104"]
 
             - job_name: "appserver_http"
-              scrape_interval: 10s
+              scrape_interval: 1m
               metrics_path: /probe
               params:
                 module: [http_2xx]
