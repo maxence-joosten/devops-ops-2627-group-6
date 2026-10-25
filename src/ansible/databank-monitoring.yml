@@ -1,12 +1,16 @@
---- #Assisted by chatgpt
-- name: Configure database logging and Alloy
+---
+# Assisted by ChatGPT
+- name: Configure database logging, Alloy and Prometheus exporter
   hosts: all
   become: true
   connection: local
   gather_facts: true
 
+  vars:
+    mariadb_exporter_password: '<redacted>'
+
   tasks:
-    # Grafana APT repository
+    # GRAFANA APT REPOSITORY
     - name: Install required packages
       ansible.builtin.apt:
         name:
@@ -34,7 +38,7 @@
         filename: grafana
         state: present
 
-    # MariaDB logging
+    # MARIADB LOGGING
     - name: Configure MariaDB logs
       ansible.builtin.copy:
         dest: /etc/mysql/mariadb.conf.d/60-logging.cnf
@@ -52,7 +56,73 @@
           log_error = /var/log/mysql/mariadb-error.log
       notify: Restart MariaDB
 
-    # Install Alloy
+    # MARIADB PROMETHEUS EXPORTER
+    - name: Install MariaDB Prometheus exporter
+      ansible.builtin.apt:
+        name: prometheus-mysqld-exporter
+        state: present
+        update_cache: true
+        dpkg_options: force-confdef,force-confold
+
+    - name: Configure MariaDB exporter user
+      ansible.builtin.shell: |
+        mariadb <<'SQL'
+        CREATE USER IF NOT EXISTS 'exporter'@'localhost'
+          IDENTIFIED BY '{{ mariadb_exporter_password }}';
+        ALTER USER 'exporter'@'localhost'
+          IDENTIFIED BY '{{ mariadb_exporter_password }}';
+        GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.*
+          TO 'exporter'@'localhost';
+
+        CREATE USER IF NOT EXISTS 'exporter'@'127.0.0.1'
+          IDENTIFIED BY '{{ mariadb_exporter_password }}';
+        ALTER USER 'exporter'@'127.0.0.1'
+          IDENTIFIED BY '{{ mariadb_exporter_password }}';
+        GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.*
+          TO 'exporter'@'127.0.0.1';
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+    - name: Create Prometheus exporter configuration directory
+      ansible.builtin.file:
+        path: /var/lib/prometheus
+        state: directory
+        owner: prometheus
+        group: prometheus
+        mode: '0750'
+
+    - name: Configure MariaDB exporter credentials
+      ansible.builtin.copy:
+        dest: /var/lib/prometheus/.my.cnf
+        owner: prometheus
+        group: prometheus
+        mode: '0600'
+        content: |
+          [client]
+          user=exporter
+          password={{ mariadb_exporter_password }}
+          host=127.0.0.1
+          port=3306
+      no_log: true
+
+    - name: Configure MariaDB exporter arguments
+      ansible.builtin.lineinfile:
+        path: /etc/default/prometheus-mysqld-exporter
+        regexp: '^ARGS='
+        line: 'ARGS="--config.my-cnf=/var/lib/prometheus/.my.cnf"'
+        create: false
+
+    - name: Enable and start MariaDB exporter
+      ansible.builtin.systemd:
+        name: prometheus-mysqld-exporter
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
+    # GRAFANA ALLOY
     - name: Install Grafana Alloy
       ansible.builtin.apt:
         name: alloy
@@ -67,7 +137,6 @@
           - adm
         append: true
 
-    # Alloy configuration
     - name: Configure Alloy for MariaDB logs
       ansible.builtin.copy:
         dest: /etc/alloy/config.alloy
@@ -121,7 +190,6 @@
           }
       notify: Restart Alloy
 
-    # Services
     - name: Enable and start Alloy
       ansible.builtin.systemd:
         name: alloy
