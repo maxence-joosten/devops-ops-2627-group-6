@@ -24,8 +24,29 @@
           - gpg
           - ca-certificates
           - prometheus-node-exporter
+          - prometheus-blackbox-exporter
         state: present
         update_cache: true
+
+    # ==========================================
+    # BLACKBOX EXPORTER - APPLICATIESTATUS
+    # ==========================================
+
+    - name: Configure Blackbox Exporter
+      ansible.builtin.copy:
+        dest: /etc/prometheus/blackbox.yml
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          modules:
+            http_2xx:
+              prober: http
+              timeout: 5s
+              http:
+                method: GET
+                preferred_ip_protocol: ip4
+      notify: Restart Blackbox Exporter
 
     - name: Create Prometheus user
       ansible.builtin.user:
@@ -103,6 +124,22 @@
             - job_name: "mariadb"
               static_configs:
                 - targets: ["192.168.56.40:9104"]
+
+            - job_name: "appserver_http"
+              scrape_interval: 10s
+              metrics_path: /probe
+              params:
+                module: [http_2xx]
+              static_configs:
+                - targets:
+                    - http://192.168.56.20
+              relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - target_label: __address__
+                  replacement: 127.0.0.1:9115
       notify: Restart Prometheus
 
     - name: Configure Prometheus service
@@ -260,7 +297,7 @@
     - name: Install Grafana signing key
       ansible.builtin.command:
         cmd: gpg --dearmor --yes -o /etc/apt/keyrings/grafana.gpg /tmp/grafana.key
-      changed_when: true
+        creates: /etc/apt/keyrings/grafana.gpg
 
     - name: Add Grafana APT repository
       ansible.builtin.apt_repository:
@@ -291,6 +328,7 @@
           datasources:
             - name: Prometheus
               type: prometheus
+              uid: prometheus
               access: proxy
               url: http://localhost:9090
               isDefault: true
@@ -636,6 +674,348 @@
       notify: Restart Grafana
 
     # ==========================================
+    # JENKINS BUILD MONITORING DASHBOARD
+    # ==========================================
+
+    - name: Create Jenkins build monitoring dashboard
+      ansible.builtin.copy:
+        dest: /var/lib/grafana/dashboards/jenkins-build-monitoring.json
+        owner: grafana
+        group: grafana
+        mode: '0644'
+        content: |
+          {
+            "uid": "jenkins-build-monitoring",
+            "title": "Jenkins Build Monitoring",
+            "tags": [
+              "jenkins",
+              "ci-cd",
+              "loki"
+            ],
+            "timezone": "browser",
+            "schemaVersion": 39,
+            "version": 2,
+            "refresh": "10s",
+            "time": {
+              "from": "now-24h",
+              "to": "now"
+            },
+            "panels": [
+              {
+                "id": 1,
+                "title": "Applicatie status",
+                "type": "stat",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "prometheus"
+                },
+                "gridPos": {
+                  "h": 5,
+                  "w": 8,
+                  "x": 0,
+                  "y": 0
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "probe_success{job=\"appserver_http\"}",
+                    "instant": true,
+                    "range": false
+                  }
+                ],
+                "fieldConfig": {
+                  "defaults": {
+                    "mappings": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "0": {
+                            "text": "DOWN",
+                            "color": "red"
+                          },
+                          "1": {
+                            "text": "RUNNING",
+                            "color": "green"
+                          }
+                        }
+                      }
+                    ],
+                    "thresholds": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "red",
+                          "value": null
+                        },
+                        {
+                          "color": "green",
+                          "value": 1
+                        }
+                      ]
+                    },
+                    "color": {
+                      "mode": "thresholds"
+                    },
+                    "noValue": "GEEN GEGEVENS"
+                  },
+                  "overrides": []
+                },
+                "options": {
+                  "reduceOptions": {
+                    "values": false,
+                    "calcs": [
+                      "lastNotNull"
+                    ],
+                    "fields": ""
+                  },
+                  "orientation": "auto",
+                  "textMode": "value",
+                  "colorMode": "background",
+                  "graphMode": "none",
+                  "justifyMode": "center"
+                }
+              },
+              {
+                "id": 2,
+                "title": "Geslaagde builds (24 uur)",
+                "type": "stat",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 5,
+                  "w": 8,
+                  "x": 8,
+                  "y": 0
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: SUCCESS\" [24h]))",
+                    "queryType": "range",
+                    "instant": true
+                  }
+                ],
+                "fieldConfig": {
+                  "defaults": {
+                    "color": {
+                      "mode": "fixed",
+                      "fixedColor": "green"
+                    },
+                    "unit": "short",
+                    "decimals": 0
+                  },
+                  "overrides": []
+                },
+                "options": {
+                  "reduceOptions": {
+                    "calcs": [
+                      "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                  },
+                  "colorMode": "background",
+                  "graphMode": "none",
+                  "textMode": "value",
+                  "justifyMode": "center"
+                }
+              },
+              {
+                "id": 3,
+                "title": "Mislukte builds (24 uur)",
+                "type": "stat",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 5,
+                  "w": 8,
+                  "x": 16,
+                  "y": 0
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: FAILURE\" [24h]))",
+                    "queryType": "range",
+                    "instant": true
+                  }
+                ],
+                "fieldConfig": {
+                  "defaults": {
+                    "color": {
+                      "mode": "fixed",
+                      "fixedColor": "red"
+                    },
+                    "unit": "short",
+                    "decimals": 0
+                  },
+                  "overrides": []
+                },
+                "options": {
+                  "reduceOptions": {
+                    "calcs": [
+                      "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                  },
+                  "colorMode": "background",
+                  "graphMode": "none",
+                  "textMode": "value",
+                  "justifyMode": "center"
+                }
+              },
+              {
+                "id": 4,
+                "title": "Buildgeschiedenis",
+                "type": "timeseries",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 8,
+                  "w": 24,
+                  "x": 0,
+                  "y": 5
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: SUCCESS\" [5m]))",
+                    "legendFormat": "Geslaagd",
+                    "queryType": "range"
+                  },
+                  {
+                    "refId": "B",
+                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: FAILURE\" [5m]))",
+                    "legendFormat": "Mislukt",
+                    "queryType": "range"
+                  }
+                ],
+                "fieldConfig": {
+                  "defaults": {
+                    "custom": {
+                      "drawStyle": "bars",
+                      "lineWidth": 1,
+                      "fillOpacity": 40
+                    }
+                  },
+                  "overrides": [
+                    {
+                      "matcher": {
+                        "id": "byName",
+                        "options": "Geslaagd"
+                      },
+                      "properties": [
+                        {
+                          "id": "color",
+                          "value": {
+                            "mode": "fixed",
+                            "fixedColor": "green"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": {
+                        "id": "byName",
+                        "options": "Mislukt"
+                      },
+                      "properties": [
+                        {
+                          "id": "color",
+                          "value": {
+                            "mode": "fixed",
+                            "fixedColor": "red"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "options": {
+                  "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom"
+                  },
+                  "tooltip": {
+                    "mode": "multi"
+                  }
+                }
+              },
+              {
+                "id": 5,
+                "title": "Jenkins Console Output",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 12,
+                  "w": 24,
+                  "x": 0,
+                  "y": 13
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "{service_name=\"jenkins\"}",
+                    "queryType": "range"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "showCommonLabels": false,
+                  "wrapLogMessage": true,
+                  "prettifyLogMessage": false,
+                  "enableLogDetails": true,
+                  "sortOrder": "Descending",
+                  "dedupStrategy": "none"
+                }
+              },
+              {
+                "id": 6,
+                "title": "Mislukte builds - logs",
+                "type": "logs",
+                "datasource": {
+                  "type": "loki",
+                  "uid": "loki"
+                },
+                "gridPos": {
+                  "h": 8,
+                  "w": 24,
+                  "x": 0,
+                  "y": 25
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "expr": "{service_name=\"jenkins\"} |= \"Finished: FAILURE\"",
+                    "queryType": "range"
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "showLabels": true,
+                  "showCommonLabels": false,
+                  "wrapLogMessage": true,
+                  "enableLogDetails": true,
+                  "sortOrder": "Descending",
+                  "dedupStrategy": "none"
+                }
+              }
+            ]
+          }
+      notify: Restart Grafana
+
+    # ==========================================
     # GRAFANA ALLOY
     # ==========================================
 
@@ -695,6 +1075,13 @@
     # START SERVICES
     # ==========================================
 
+    - name: Enable and start Blackbox Exporter
+      ansible.builtin.systemd:
+        name: prometheus-blackbox-exporter
+        enabled: true
+        state: started
+        daemon_reload: true
+
     - name: Enable and start Prometheus
       ansible.builtin.systemd:
         name: prometheus
@@ -722,6 +1109,13 @@
         state: started
 
   handlers:
+    - name: Restart Blackbox Exporter
+      ansible.builtin.systemd:
+        name: prometheus-blackbox-exporter
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
     - name: Restart Prometheus
       ansible.builtin.systemd:
         name: prometheus
