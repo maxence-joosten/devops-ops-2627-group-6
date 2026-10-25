@@ -112,3 +112,6 @@
 
 - name: Installeer en configureer Caddy
   ansible.builtin.import_playbook: appserver/install-caddy.yml
+
+- name: Installeer en configureer webserver monitoring
+  ansible.builtin.import_playbook: webserver-monitoring.yml
