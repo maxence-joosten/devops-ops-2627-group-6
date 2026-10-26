@@ -13,12 +13,16 @@
 
     reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
 
-    log
+    log {
+        output file /var/log/caddy/access.log
+    }
 }
 {% else %}
 http://:{{ caddy_http_port }} {
     reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
 
-    log
+    log {
+        output file /var/log/caddy/access.log
+    }
 }
 {% endif %}

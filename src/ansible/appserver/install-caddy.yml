@@ -105,6 +105,24 @@
         validate: '/usr/bin/caddy validate --config %s --adapter caddyfile'
       notify: Herlaad Caddy
 
+    - name: Zorg dat de Caddy-logmap bestaat
+      ansible.builtin.file:
+        path: /var/log/caddy
+        state: directory
+        owner: caddy
+        group: caddy
+        mode: '0750'
+
+    - name: Zorg dat het Caddy-accesslogbestand bestaat met de juiste rechten
+      ansible.builtin.file:
+        path: /var/log/caddy/access.log
+        state: touch
+        owner: caddy
+        group: caddy
+        mode: '0640'
+        access_time: preserve
+        modification_time: preserve
+
     - name: Start Caddy en activeer automatisch opstarten
       ansible.builtin.systemd:
         name: caddy
