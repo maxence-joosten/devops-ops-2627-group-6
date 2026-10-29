@@ -3,7 +3,6 @@
 - name: Configure monitoringserver
   hosts: all
   become: true
-  connection: local
   gather_facts: true
 
   vars:
@@ -109,21 +108,21 @@
 
             - job_name: "node"
               static_configs:
-                - targets: ["192.168.56.10:9100"]
+                - targets: ["{{ env_buildserver_ip }}:9100"]
                   labels:
                     host: "buildserver"
-                - targets: ["192.168.56.20:9100"]
+                - targets: ["{{ env_appserver_ip }}:9100"]
                   labels:
                     host: "appserver"
-                - targets: ["192.168.56.30:9100"]
+                - targets: ["{{ env_monitoring_ip }}:9100"]
                   labels:
                     host: "monitoringserver"
-                - targets: ["192.168.56.40:9100"]
+                - targets: ["{{ env_dbserver_ip }}:9100"]
                   labels:
                     host: "databankserver"
             - job_name: "mariadb"
               static_configs:
-                - targets: ["192.168.56.40:9104"]
+                - targets: ["{{ env_dbserver_ip }}:9104"]
 
             - job_name: "appserver_http"
               scrape_interval: 1m
@@ -132,7 +131,7 @@
                 module: [http_2xx]
               static_configs:
                 - targets:
-                    - http://192.168.56.20
+                    - http://{{ env_appserver_ip }}
               relabel_configs:
                 - source_labels: [__address__]
                   target_label: __param_target
