@@ -84,7 +84,7 @@
 
           Environment=ASPNETCORE_ENVIRONMENT=Development
           Environment=DOTNET_NOLOGO=true
-          Environment="ConnectionStrings__DatabaseConnection=Server=192.168.56.40;Port=3306;Database=kaagent;User=Rise;Password=<redacted>;AllowPublicKeyRetrieval=True;"
+          Environment="ConnectionStrings__DatabaseConnection=Server={{ env_dbserver_ip }};Port=3306;Database=kaagent;User=Rise;Password={{ lookup('file', 'db_password.txt') | trim }};AllowPublicKeyRetrieval=True;"
 
           Restart=on-failure
 
