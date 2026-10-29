@@ -132,16 +132,16 @@
               User git
               IdentityFile /var/lib/jenkins/.ssh/id_ed25519
 
-          Host appserver 192.168.56.20 4.211.168.241
+          Host appserver
+              HostName {{ env_appserver_ip }}
               User ops
               IdentityFile /var/lib/jenkins/.ssh/id_ed25519_app
               StrictHostKeyChecking no
 
-    - name: Wait for automatic system updates / apt locks to clear
-      shell: while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 3; done
-      changed_when: false
-
-    - name: Ensure mysql-client is installed for database seeding
-      apt:
-        name: mysql-client
-        state: present
+    - name: Configure target Git branch for this environment
+      copy:
+        dest: /var/lib/jenkins/dev_branch.txt
+        content: "{{ env_dev_branch }}"
+        owner: jenkins
+        group: jenkins
+        mode: '0644'
