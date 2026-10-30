@@ -31,6 +31,16 @@ pipeline {
                     url: 'git@github.com:HOGENT-RISE/rise-dev-group-1.git'
             }
         }
+        
+        stage('Code Analysis & Linting') {
+            steps {
+                sh 'echo "Simulatie: Build breekt hier af met een opzettelijke fout!" && exit 1'
+                dir('src/Rise.Server') {
+                    sh 'dotnet restore'
+                    sh 'dotnet format --no-restore --verify-no-changes || true'
+                }
+            }
+        }
 
         stage('Code Analysis & Linting') {
             steps {
@@ -76,11 +86,12 @@ pipeline {
     post {
         success {
             script {
+                def consoleUrl = "${env.BUILD_URL}console"
                 def payload = groovy.json.JsonOutput.toJson([
                     embeds: [[
                         title: "✅ Build & Deploy Geslaagd",
-                        url: "${env.BUILD_URL}",
-                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** SUCCESS\n🔗 [Open Build in Jenkins](${env.BUILD_URL})",
+                        url: consoleUrl,
+                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** SUCCESS\n\n🔍 **[Bekijk volledige console output](${consoleUrl})**",
                         color: 3066993
                     ]]
                 ])
@@ -92,6 +103,7 @@ pipeline {
         }
         failure {
             script {
+                def consoleUrl = "${env.BUILD_URL}console"
                 def logLines = currentBuild.rawBuild.getLog(15).join('\n')
                 if (logLines.length() > 800) {
                     logLines = "...\n" + logLines.substring(logLines.length() - 800)
@@ -100,8 +112,8 @@ pipeline {
                 def payload = groovy.json.JsonOutput.toJson([
                     embeds: [[
                         title: "❌ Build of Deploy Gefaald",
-                        url: "${env.BUILD_URL}console",
-                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** FAILURE\n🔗 [Bekijk volledige Console Log](${env.BUILD_URL}console)\n\n**Laatste logregels:**\n```text\n${logLines}\n```",
+                        url: consoleUrl,
+                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** FAILURE\n\n🔍 **[Klik hier om direct naar de console output te gaan](${consoleUrl})**\n\n**Laatste logregels:**\n```text\n${logLines}\n```",
                         color: 15158332
                     ]]
                 ])
