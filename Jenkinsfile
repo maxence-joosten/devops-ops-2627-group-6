@@ -75,23 +75,40 @@ pipeline {
 
     post {
         success {
-            withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                sh '''
-                    curl -H "Content-Type: application/json" \
-                         -X POST \
-                         -d "{\\"embeds\\": [{\\"title\\": \\"✅ Build & Deploy Geslaagd\\", \\"description\\": \\"**Job:** ${JOB_NAME} (#${BUILD_NUMBER})\\n**Branch:** ${DEV_BRANCH}\\n**Status:** SUCCESS\\", \\"color\\": 3066993}]}" \
-                         $DISCORD_WEBHOOK
-                '''
+            script {
+                def payload = groovy.json.JsonOutput.toJson([
+                    embeds: [[
+                        title: "✅ Build & Deploy Geslaagd",
+                        url: "${env.BUILD_URL}",
+                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** SUCCESS\n🔗 [Open Build in Jenkins](${env.BUILD_URL})",
+                        color: 3066993
+                    ]]
+                ])
+                writeFile file: 'discord_payload.json', text: payload
+                withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
+                    sh 'curl -s -H "Content-Type: application/json" -X POST -d @discord_payload.json $DISCORD_WEBHOOK'
+                }
             }
         }
         failure {
-            withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                sh '''
-                    curl -H "Content-Type: application/json" \
-                         -X POST \
-                         -d "{\\"embeds\\": [{\\"title\\": \\"❌ Build of Deploy Gefaald\\", \\"description\\": \\"**Job:** ${JOB_NAME} (#${BUILD_NUMBER})\\n**Branch:** ${DEV_BRANCH}\\n**Status:** FAILURE\\nControleer de Jenkins logs.\\", \\"color\\": 15158332}]}" \
-                         $DISCORD_WEBHOOK
-                '''
+            script {
+                def logLines = currentBuild.rawBuild.getLog(15).join('\n')
+                if (logLines.length() > 800) {
+                    logLines = "...\n" + logLines.substring(logLines.length() - 800)
+                }
+
+                def payload = groovy.json.JsonOutput.toJson([
+                    embeds: [[
+                        title: "❌ Build of Deploy Gefaald",
+                        url: "${env.BUILD_URL}console",
+                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** FAILURE\n🔗 [Bekijk volledige Console Log](${env.BUILD_URL}console)\n\n**Laatste logregels:**\n```text\n${logLines}\n```",
+                        color: 15158332
+                    ]]
+                ])
+                writeFile file: 'discord_payload.json', text: payload
+                withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
+                    sh 'curl -s -H "Content-Type: application/json" -X POST -d @discord_payload.json $DISCORD_WEBHOOK'
+                }
             }
         }
     }
