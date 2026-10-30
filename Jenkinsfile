@@ -76,31 +76,79 @@ pipeline {
 
     post {
         success {
-            script {
-                def consoleUrl = "${env.BUILD_URL}console"
-                def payload = groovy.json.JsonOutput.toJson([
-                    embeds: [[
-                        title: "✅ Build & Deploy Geslaagd",
-                        url: consoleUrl,
-                        description: "**Job:** ${env.JOB_NAME} (#${env.BUILD_NUMBER})\n**Branch:** ${env.DEV_BRANCH}\n**Status:** SUCCESS\n\n🔍 **[Bekijk volledige console output](${consoleUrl})**",
-                        color: 3066993
-                    ]]
-                ])
-                writeFile file: 'discord_payload.json', text: payload
-                withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                    sh 'curl -s -H "Content-Type: application/json" -X POST -d @discord_payload.json $DISCORD_WEBHOOK'
-                }
+            withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
+                sh '''
+                    python3 -c '
+import json, os, urllib.request
+
+console_url = f"{os.environ.get(\"BUILD_URL\", \"\")}console"
+payload = {
+    "embeds": [{
+        "title": "✅ Build & Deploy Geslaagd",
+        "url": console_url,
+        "description": (
+            f"**Job:** {os.environ.get(\"JOB_NAME\")} (#{os.environ.get(\"BUILD_NUMBER\")})\\n"
+            f"**Branch:** {os.environ.get(\"DEV_BRANCH\")}\\n"
+            f"**Status:** SUCCESS\\n\\n"
+            f"🔍 **[Klik hier om naar de console output te gaan]({console_url})**"
+        ),
+        "color": 3066993
+    }]
+}
+
+req = urllib.request.Request(
+    os.environ["DISCORD_WEBHOOK"],
+    data=json.dumps(payload).encode("utf-8"),
+    headers={"Content-Type": "application/json", "User-Agent": "Jenkins-CI"}
+)
+urllib.request.urlopen(req)
+'
+                '''
             }
         }
         failure {
-            script {
-                def consoleUrl = "${env.BUILD_URL}console"
-                def logLines = currentBuild.rawBuild.getLog(15).join('\n')
-                if (logLines.length() > 800) {
-                    logLines = "...\n" + logLines.substring(logLines.length() - 800)
-                }
+            withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
+                sh '''
+                    python3 -c '
+import json, os, urllib.request
 
-                def payload = groovy.json.JsonOutput.toJson([
+job_name = os.environ.get("JOB_NAME", "")
+build_num = os.environ.get("BUILD_NUMBER", "")
+console_url = f"{os.environ.get(\"BUILD_URL\", \"\")}console"
+log_path = f"/var/lib/jenkins/jobs/{job_name}/builds/{build_num}/log"
+
+log_snippet = "Geen log gevonden."
+if os.path.exists(log_path):
+    with open(log_path, "r", errors="replace") as f:
+        lines = [line.strip() for line in f.readlines() if not line.startswith("[Pipeline]")]
+        log_snippet = "\\n".join(lines[-15:])[-800:]
+
+payload = {
+    "embeds": [{
+        "title": "❌ Build of Deploy Gefaald",
+        "url": console_url,
+        "description": (
+            f"**Job:** {job_name} (#{build_num})\\n"
+            f"**Branch:** {os.environ.get(\"DEV_BRANCH\")}\\n"
+            f"**Status:** FAILURE\\n\\n"
+            f"🔍 **[Klik hier om direct naar de console output te gaan]({console_url})**\\n\\n"
+            f"**Laatste logregels:**\\n```text\\n{log_snippet}\\n```"
+        ),
+        "color": 15158332
+    }]
+}
+
+req = urllib.request.Request(
+    os.environ["DISCORD_WEBHOOK"],
+    data=json.dumps(payload).encode("utf-8"),
+    headers={"Content-Type": "application/json", "User-Agent": "Jenkins-CI"}
+)
+urllib.request.urlopen(req)
+'
+                '''
+            }
+        }
+    }                def payload = groovy.json.JsonOutput.toJson([
                     embeds: [[
                         title: "❌ Build of Deploy Gefaald",
                         url: consoleUrl,
