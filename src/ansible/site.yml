@@ -113,7 +113,7 @@
         path: /var/lib/jenkins/.ssh/known_hosts
         owner: jenkins
         group: jenkins
-        mode: '0644'    
+        mode: '0644'
 
     - name: Create Jenkins SSH config for multiple repositories and appserver
       copy:
@@ -141,7 +141,10 @@
     - name: Configure target Git branch for this environment
       copy:
         dest: /var/lib/jenkins/dev_branch.txt
-        content: "{{ env_dev_branch }}"
+        content: '{{ env_dev_branch }}'
         owner: jenkins
         group: jenkins
         mode: '0644'
+
+# Node Exporter installeren en TLS configureren
+- import_playbook: node-exporter.yml
