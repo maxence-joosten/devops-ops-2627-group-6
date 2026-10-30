@@ -21,7 +21,7 @@ pipeline {
             steps {
                 script {
                     env.DEV_BRANCH = sh(
-                        script: 'if [ -f /var/lib/jenkins/dev_branch.txt ]; then cat /var/lib/jenkins/dev_branch.txt | tr -d "\\n\\r "; else echo "production"; fi',
+                        script: 'if [ -f /var/lib/jenkins/dev_branch.txt ]; then cat /var/lib/jenkins/dev_branch.txt | tr -d "\\n\\r "; else echo "main"; fi',
                         returnStdout: true
                     ).trim()
                 }
@@ -31,19 +31,10 @@ pipeline {
                     url: 'git@github.com:HOGENT-RISE/rise-dev-group-1.git'
             }
         }
-        
-        stage('Code Analysis & Linting') {
-            steps {
-                sh 'echo "Simulatie: Build breekt hier af met een opzettelijke fout!" && exit 1'
-                dir('src/Rise.Server') {
-                    sh 'dotnet restore'
-                    sh 'dotnet format --no-restore --verify-no-changes || true'
-                }
-            }
-        }
 
         stage('Code Analysis & Linting') {
             steps {
+                sh 'echo "Simulatie: Build breekt hier af met een opzettelijke fout!" && exit 1'
                 dir('src/Rise.Server') {
                     sh 'dotnet restore'
                     sh 'dotnet format --no-restore --verify-no-changes || true'
