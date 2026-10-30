@@ -80,7 +80,7 @@ pipeline {
                 env.BUILD_STATUS = 'SUCCESS'
             }
             withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                sh 'python3 discord_notify.py'
+                sh 'python3 ${WORKSPACE}/discord_notify.py'
             }
         }
         failure {
@@ -88,8 +88,7 @@ pipeline {
                 env.BUILD_STATUS = 'FAILURE'
             }
             withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                sh 'python3 discord_notify.py'
+                sh 'python3 ${WORKSPACE}/discord_notify.py'
             }
         }
-    }
-}
+    }}
