@@ -14,6 +14,7 @@ pipeline {
             steps {
                 git branch: 'main',
                     url: 'git@github.com-ops:HOGENT-RISE/devops-ops-2627-group-6.git'
+                sh 'cp discord_notify.py /tmp/discord_notify.py'
             }
         }
 
@@ -80,7 +81,7 @@ pipeline {
                 env.BUILD_STATUS = 'SUCCESS'
             }
             withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                sh 'python3 ${WORKSPACE}/discord_notify.py'
+                sh 'python3 /tmp/discord_notify.py'
             }
         }
         failure {
@@ -88,7 +89,8 @@ pipeline {
                 env.BUILD_STATUS = 'FAILURE'
             }
             withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK')]) {
-                sh 'python3 ${WORKSPACE}/discord_notify.py'
+                sh 'python3 /tmp/discord_notify.py'
             }
         }
-    }}
+    }
+}
