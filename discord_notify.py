@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import urllib.request
 
 job_name = os.environ.get("JOB_NAME", "")
@@ -26,8 +27,24 @@ else:
     log_snippet = "Geen log gevonden."
     if os.path.exists(log_path):
         with open(log_path, "r", errors="replace") as f:
-            lines = [line.strip() for line in f.readlines() if not line.startswith("[Pipeline]")]
-            log_snippet = "\n".join(lines[-15:])[-800:]
+            raw_content = f.read()
+            clean_content = re.sub(r"\x1b\[8mha:.*?\x1b\[0m", "", raw_content)
+            clean_content = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", clean_content)
+            
+            lines = []
+            for line in clean_content.splitlines():
+                s = line.strip()
+                if not s:
+                    continue
+                if (
+                    s.startswith("[Pipeline]")
+                    or "skipped due to earlier failure" in s
+                    or "Masking supported pattern matches" in s
+                    or "discord_notify.py" in s
+                ):
+                    continue
+                lines.append(s)
+            log_snippet = "\n".join(lines[-12:])[-800:]
 
     description = (
         f"**Job:** {job_name} (#{build_num})\n"
