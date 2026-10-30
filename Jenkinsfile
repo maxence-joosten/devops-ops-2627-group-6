@@ -35,7 +35,6 @@ pipeline {
 
         stage('Code Analysis & Linting') {
             steps {
-                sh 'echo "Simulatie: Build breekt hier af met een opzettelijke fout!" && exit 1'
                 dir('src/Rise.Server') {
                     sh 'dotnet restore'
                     sh 'dotnet format --no-restore --verify-no-changes || true'
