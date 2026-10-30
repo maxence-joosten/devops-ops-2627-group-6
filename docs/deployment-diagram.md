@@ -56,7 +56,7 @@ flowchart TD
 
     %% Interacties - Dev & Broncode
     Dev -->|"git push / pull request"| Git
-    Git -->|"manual trigger"| JenkinsHost %% webhook
+    Git -->|"manual trigger"| JenkinsHost 
 
     %% CI/CD Pipeline & Uitvoering
     JenkinsHost -->|"Triggert run"| DotNetPipeline
@@ -113,3 +113,4 @@ flowchart TD
     class MariaDB,MariaDBExp,AlloyDB,NodeDB dbStyle;
     class Prometheus,Loki,Grafana,Blackbox,NodeMon monitorStyle;
 ```
+
