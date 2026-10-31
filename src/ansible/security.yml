@@ -1,0 +1,119 @@
+# security.yml
+---
+- name: Configureer OS-beveiliging en Mandatory Access Control
+  hosts: all
+  become: true
+
+  vars:
+    selinux_state: enforcing
+    selinux_policy: targeted
+
+  pre_tasks:
+    - name: Verzamel systeemfeiten
+      ansible.builtin.setup:
+
+  tasks:
+    # ==========================================
+    # SELINUX: alleen voor RHEL/Rocky/AlmaLinux
+    # ==========================================
+    # - name: Installeer SELinux-beheertools
+    #   ansible.builtin.package:
+    #     name:
+    #       - policycoreutils
+    #       - policycoreutils-python-utils
+    #       - setroubleshoot-server
+    #     state: present
+    #   when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Stel SELinux in op enforcing met targeted policy
+      ansible.posix.selinux:
+        policy: "{{ selinux_policy }}"
+        state: "{{ selinux_state }}"
+      register: selinux_result
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Herstart indien SELinux-wijziging een herstart vereist
+      ansible.builtin.reboot:
+        msg: "Herstart nodig om SELinux-wijziging toe te passen"
+        reboot_timeout: 600
+      when:
+        - ansible_facts['os_family'] == 'RedHat'
+        - selinux_result.reboot_required | default(false)
+
+    # ==========================================
+    # APPARMOR: standaard op Ubuntu/Debian
+    # ==========================================
+    # - name: Installeer AppArmor en utilities
+    #   ansible.builtin.apt:
+    #     name:
+    #       - apparmor
+    #       - apparmor-utils
+    #       - apparmor-profiles
+    #       - apparmor-profiles-extra
+    #     state: present
+    #     update_cache: true
+    #   when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Zorg dat AppArmor ingeschakeld is
+      ansible.builtin.systemd:
+        name: apparmor
+        enabled: true
+        state: started
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Controleer AppArmor-status
+      ansible.builtin.command: aa-status
+      register: apparmor_status
+      changed_when: false
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Toon AppArmor-status
+      ansible.builtin.debug:
+        msg: "{{ apparmor_status.stdout_lines | select('match', 'apparmor module is loaded|profiles are loaded|profiles are in enforce mode') | list }}"
+      when: ansible_facts['os_family'] == 'Debian'
+
+    # - name: Controleer AppArmor-status
+    #   ansible.builtin.command: aa-status
+    #   register: apparmor_status
+    #   changed_when: false
+    #   failed_when: false
+    #   when: ansible_facts['os_family'] == 'Debian'
+
+    # - name: Toon AppArmor-status
+    #   ansible.builtin.debug:
+    #     msg: "{{ apparmor_status.stdout | default(apparmor_status.stderr | default('Geen AppArmor-status beschikbaar')) }}"
+    #   when: ansible_facts['os_family'] == 'Debian'
+
+    # - name: Controleer AppArmor-status
+    #   ansible.builtin.command: aa-status
+    #   register: apparmor_status
+    #   changed_when: false
+    #   failed_when: false
+    #   when: ansible_facts['os_family'] == 'Debian'
+
+    # - name: Toon AppArmor-status
+    #   ansible.builtin.debug:
+    #     msg: >-
+    #       {{
+    #         apparmor_status.stdout_lines
+    #         | default([])
+    #         | select('match', 'apparmor module is loaded|profiles are loaded|profiles are in enforce mode')
+    #         | list
+    #       }}
+    #   when:
+    #     - ansible_facts['os_family'] == 'Debian'
+    #     - apparmor_status.stdout_lines is defined
+
+    # ==========================================
+    # Algemene hardening
+    # ==========================================
+    - name: Installeer auditd voor beveiligingslogging
+      ansible.builtin.package:
+        name: auditd
+        state: present
+
+    - name: Zorg dat auditd actief is
+      ansible.builtin.systemd:
+        name: auditd
+        enabled: true
+        state: started
