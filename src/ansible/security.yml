@@ -117,3 +117,6 @@
         name: auditd
         enabled: true
         state: started
+
+- name: Firewall UFW configureren
+  ansible.builtin.import_playbook: firewall.yml
