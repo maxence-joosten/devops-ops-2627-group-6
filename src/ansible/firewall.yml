@@ -1,0 +1,93 @@
+# firewall.yml
+---
+- name: Configureer UFW-firewall
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Blokkeer standaard inkomend verkeer
+      community.general.ufw:
+        default: deny
+        direction: incoming
+
+    - name: Sta standaard uitgaand verkeer toe
+      community.general.ufw:
+        default: allow
+        direction: outgoing
+
+    - name: Sta SSH toe voor UFW wordt ingeschakeld
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        comment: "SSH-toegang"
+
+    - name: Sta HTTP en HTTPS toe op de applicatieserver
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+        comment: "Webverkeer via Caddy"
+      loop:
+        - "80"
+        - "443"
+      when: "'appservers' in group_names"
+
+    - name: Sta MariaDB enkel toe vanaf de applicatieserver
+      community.general.ufw:
+        rule: allow
+        port: "3306"
+        proto: tcp
+        src: "{{ env_dbserver_ip }}"
+        comment: "MariaDB voor RISE-applicatie"
+      when: "'databankservers' in group_names"
+
+    - name: Sta Node Exporter enkel toe vanaf de monitoringserver
+      community.general.ufw:
+        rule: allow
+        port: "9100"
+        proto: tcp
+        src: "{{ env_monitoring_ip }}"
+        comment: "Prometheus Node Exporter"
+      when: "'buildservers' in group_names or 'appservers' in group_names or 'databankservers' in group_names"
+
+    - name: Sta MariaDB Exporter enkel toe vanaf de monitoringserver
+      community.general.ufw:
+        rule: allow
+        port: "9104"
+        proto: tcp
+        src: "{{ env_monitoring_ip }}"
+        comment: "Prometheus MariaDB Exporter"
+      when: "'databankservers' in group_names"
+
+    - name: Sta Loki enkel toe vanaf de applicatie- en databankserver
+      community.general.ufw:
+        rule: allow
+        port: "3100"
+        proto: tcp
+        src: "{{ item }}"
+        comment: "Loki log ingestion"
+      loop:
+        - "{{ env_appserver_ip }}"
+        - "{{ env_dbserver_ip }}"
+      when: "'monitoringservers' in group_names"
+
+    - name: Sta Grafana toe voor beheerders
+      community.general.ufw:
+        rule: allow
+        port: "3000"
+        proto: tcp
+        comment: "Grafana dashboard"
+      when: "'monitoringservers' in group_names"
+
+    - name: Sta Jenkins toe voor developers
+      community.general.ufw:
+        rule: allow
+        port: "8080"
+        proto: tcp
+        comment: "Jenkins webinterface"
+      when: "'buildservers' in group_names"
+
+    - name: Activeer UFW
+      community.general.ufw:
+        state: enabled
