@@ -1,11 +1,23 @@
-
 Vagrant.configure("2") do |config|
   config.vm.box = "ubuntu/jammy64"
 
   # Deel de volledige repository met de VM's.
-  # src/test-env/../../ verwijst naar de repository-root.
   config.vm.synced_folder "../../", "/vagrant",
     mount_options: ["dmode=755,fmode=644"]
+
+  # ==================================================
+  # Algemene Tailscale-trigger voor alle VM's
+  # ==================================================
+  config.trigger.before :destroy do |trigger|
+    trigger.name = "Tailscale logout"
+    trigger.info = "Logging out from Tailscale before destroying VM..."
+
+    trigger.run_remote = {
+      inline: "sudo tailscale logout"
+    }
+
+    trigger.on_error = :continue
+  end
 
   # ==================================================
   # Node Exporter op alle servers installeren
@@ -23,7 +35,6 @@ Vagrant.configure("2") do |config|
       /vagrant/src/ansible/node-exporter.yml
   SHELL
 
-
   # ==================================================
   # 1. Buildserver
   # ==================================================
@@ -38,6 +49,7 @@ Vagrant.configure("2") do |config|
       vb.cpus = 2
     end
 
+    # Vault-password tijdelijk beschikbaar maken
     build.vm.provision "shell", inline: <<-SHELL
       set -e
       rm -f /tmp/vault_pass.txt
@@ -54,8 +66,17 @@ Vagrant.configure("2") do |config|
         "--vault-password-file=/tmp/vault_pass.txt"
       ]
     end
-  end
 
+    # Tailscale installeren en configureren
+    build.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/tailscale.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "buildserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
+    end
+  end
 
   # ==================================================
   # 2. Appserver
@@ -70,10 +91,30 @@ Vagrant.configure("2") do |config|
       vb.memory = 2048
       vb.cpus = 2
     end
+
+    # Vault-password tijdelijk beschikbaar maken
+    app.vm.provision "shell", inline: <<-SHELL
+      set -e
+      rm -f /tmp/vault_pass.txt
+      tr -d '\\r\\n" ' < /vagrant/src/ansible/vault_pass.txt > /tmp/vault_pass.txt
+      chown vagrant:vagrant /tmp/vault_pass.txt
+      chmod 600 /tmp/vault_pass.txt
+    SHELL
+
     app.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/appserver.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "appserver_test"
+    end
+
+    # Tailscale installeren en configureren
+    app.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/tailscale.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "appserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
     end
   end
 
@@ -91,50 +132,75 @@ Vagrant.configure("2") do |config|
       vb.cpus = 2
     end
 
-    # mon.vm.provision "shell", inline: <<-SHELL
-    #   set -e
-    #   export DEBIAN_FRONTEND=noninteractive
+    # Vault-password tijdelijk beschikbaar maken
+    mon.vm.provision "shell", inline: <<-SHELL
+      set -e
+      rm -f /tmp/vault_pass.txt
+      tr -d '\\r\\n" ' < /vagrant/src/ansible/vault_pass.txt > /tmp/vault_pass.txt
+      chown vagrant:vagrant /tmp/vault_pass.txt
+      chmod 600 /tmp/vault_pass.txt
+    SHELL
 
-    #   apt-get update
-    #   apt-get install -y ansible
-
-    #   ansible-playbook \
-    #     -i 'localhost,' \
-    #     -c local \
-    #     /vagrant/src/ansible/monitoring.yml
-    # SHELL
     mon.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/monitoring.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "monitoringserver_test"
     end
+
+    # Tailscale installeren en configureren
+    mon.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/tailscale.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "monitoringserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
+    end
   end
 
+  # ==================================================
+  # 4. Databankserver
+  # ==================================================
+  config.vm.define "databankserver" do |db|
+    db.vm.hostname = "databankserver"
+    db.vm.network "private_network", ip: "192.168.56.40"
 
-# ==================================================
-# 4. Databankserver
-# ==================================================
-config.vm.define "databankserver" do |db|
-  db.vm.hostname = "databankserver"
-  db.vm.network "private_network", ip: "192.168.56.40"
+    db.vm.provider "virtualbox" do |vb|
+      vb.name = "DEVOPS-databankserver"
+      vb.customize ["modifyvm", :id, "--groups", "/DevOps"]
+      vb.memory = 2048
+      vb.cpus = 2
+    end
 
-  db.vm.provider "virtualbox" do |vb|
-    vb.name = "DEVOPS-databankserver"
-    vb.customize ["modifyvm", :id, "--groups", "/DevOps"]
-    vb.memory = 2048
-    vb.cpus = 2
+    # Vault-password tijdelijk beschikbaar maken
+    db.vm.provision "shell", inline: <<-SHELL
+      set -e
+      rm -f /tmp/vault_pass.txt
+      tr -d '\\r\\n" ' < /vagrant/src/ansible/vault_pass.txt > /tmp/vault_pass.txt
+      chown vagrant:vagrant /tmp/vault_pass.txt
+      chmod 600 /tmp/vault_pass.txt
+    SHELL
+
+    db.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/database.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "databankserver_test"
+    end
+
+    db.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/databank-monitoring.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "databankserver_test"
+    end
+
+    # Tailscale installeren en configureren
+    db.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/tailscale.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "databankserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
+    end
   end
-
-  db.vm.provision "ansible_local" do |ansible|
-    ansible.playbook = "/vagrant/src/ansible/database.yml"
-    ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
-    ansible.limit = "databankserver_test"
-  end
-
-  db.vm.provision "ansible_local" do |ansible|
-    ansible.playbook = "/vagrant/src/ansible/databank-monitoring.yml"
-    ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
-    ansible.limit = "databankserver_test"
-  end
-end
 end

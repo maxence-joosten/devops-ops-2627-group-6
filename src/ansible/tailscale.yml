@@ -1,0 +1,44 @@
+---
+- name: Install and configure Tailscale
+  hosts: test
+  become: true
+
+  vars_files:
+    - tailscale-vault.yml
+
+  tasks:
+    - name: Install Tailscale using official installer
+      ansible.builtin.shell:
+        cmd: curl -fsSL https://tailscale.com/install.sh | sh
+        creates: /usr/bin/tailscale
+
+    - name: Ensure Tailscale is installed
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable and start Tailscale
+      ansible.builtin.systemd:
+        name: tailscaled
+        enabled: true
+        state: started
+
+    - name: Check existing Tailscale connection
+      ansible.builtin.command:
+        cmd: tailscale ip -4
+      register: tailscale_ip
+      changed_when: false
+      failed_when: false
+
+    - name: Authenticate with Tailscale
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - up
+          - '--auth-key={{ tailscale_auth_key }}'
+          - '--hostname={{ inventory_hostname }}'
+      when: tailscale_ip.rc != 0 or tailscale_ip.stdout | trim == ''
+      no_log: true
+      changed_when: true
