@@ -49,3 +49,63 @@
       ansible.builtin.systemd:
         name: mariadb
         state: restarted
+
+      # ---------- BACKUP ----------
+    - name: Install cron and gzip
+      ansible.builtin.apt:
+        name:
+          - cron
+          - gzip
+        state: present
+
+    - name: Create backup directory
+      ansible.builtin.file:
+        path: /var/backups/mariadb
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Install backup script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/mariadb-backup.sh
+        owner: root
+        group: root
+        mode: "0750"
+        content: |
+          #!/bin/bash
+          # Beheerd door Ansible - niet manueel aanpassen
+          set -euo pipefail
+          BACKUP_DIR=/var/backups/mariadb
+          RETENTION_DAYS=7
+          STAMP=$(date +%F_%H%M)
+          FILE="$BACKUP_DIR/kaagent_${STAMP}.sql.gz"
+
+          mariadb-dump --single-transaction --routines --triggers --events \
+            --databases kaagent | gzip > "$FILE.tmp"
+          mv "$FILE.tmp" "$FILE"
+
+          # oude backups opruimen
+          find "$BACKUP_DIR" -name 'kaagent_*.sql.gz' -mtime +$RETENTION_DAYS -delete
+          logger -t mariadb-backup "Backup OK: $FILE"
+
+    - name: Schedule nightly backup at 02:00
+      ansible.builtin.cron:
+        name: "MariaDB nightly backup"
+        minute: "0"
+        hour: "2"
+        user: root
+        job: "/usr/local/sbin/mariadb-backup.sh"
+
+    - name: Run a first backup right after setup (only if none exists yet)
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/mariadb-backup.sh
+        creates: /var/backups/mariadb/.first_backup_done
+      register: first_backup
+
+    - name: Mark first backup as done
+      ansible.builtin.file:
+        path: /var/backups/mariadb/.first_backup_done
+        state: touch
+        mode: "0600"
+      when: first_backup is changed

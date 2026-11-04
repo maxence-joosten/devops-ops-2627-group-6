@@ -1,0 +1,13 @@
+---
+- name: Restore kaagent database from latest backup
+  hosts: databankservers
+  become: true
+  tasks:
+    - name: Find latest backup
+      ansible.builtin.shell: ls -1t /var/backups/mariadb/kaagent_*.sql.gz | head -1
+      register: latest
+      changed_when: false
+
+    - name: Restore database
+      ansible.builtin.shell: "gunzip < {{ latest.stdout }} | mariadb"
+      changed_when: true
