@@ -2,7 +2,7 @@ pipeline {
     agent any
 
     triggers {
-        genericTrigger(
+        GenericTrigger(
             genericVariables: [
                 [key: 'PUSHED_REF', value: '$.ref']
             ],
