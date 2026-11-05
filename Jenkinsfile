@@ -2,7 +2,15 @@ pipeline {
     agent any
 
     triggers {
-        githubPush()
+        genericTrigger(
+            genericVariables: [
+                [key: 'PUSHED_REF', value: '$.ref']
+            ],
+            token: '<redacted>',
+            causeString: 'Triggered by GitHub push on $PUSHED_REF',
+            printContributedVariables: true,
+            printPostContent: false
+        )
     }
 
     environment {
