@@ -1,0 +1,5 @@
+# group_vars/monitoringservers.yml
+---
+# grafana_internal_url: "http://127.0.0.1:3000"
+grafana_internal_host: "127.0.0.1"
+grafana_internal_port: 3000

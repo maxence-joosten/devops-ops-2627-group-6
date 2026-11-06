@@ -1,0 +1,5 @@
+# group_vars/monitoringservers_accept.yml
+---
+# grafana_domain: "monitoring.kaag-g01a.app"
+caddy_https_enabled: true
+monitoring_domain: "monitoring.kaag-g01a.app"

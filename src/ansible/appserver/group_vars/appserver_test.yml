@@ -1,5 +1,0 @@
----
-caddy_https_enabled: false
-caddy_http_port: 80
-app_backend_host: 127.0.0.1
-app_backend_port: 5000

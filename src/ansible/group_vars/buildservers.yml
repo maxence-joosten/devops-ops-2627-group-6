@@ -1,0 +1,5 @@
+# group_vars/buildservers.yml
+---
+jenkins_internal_host: "127.0.0.1"
+jenkins_internal_port: 8080
+# jenkins_internal_url: "http://127.0.0.1:8080"
