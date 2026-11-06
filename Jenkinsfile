@@ -64,6 +64,22 @@ pipeline {
             }
         }
 
+        stage('Configure Appsettings') {
+            steps {
+                dir('src/Rise.Server') {
+                    withCredentials([string(credentialsId: 'db-password', variable: 'DB_PASSWORD')]) {
+                        sh '''
+                            jq --arg pw "$DB_PASSWORD" \
+                               '.ConnectionStrings.DatabaseConnection =
+                                "Server=4.233.66.241;Port=3306;Database=kaagent;User=Rise;Password=" + $pw + ";AllowPublicKeyRetrieval=True;"' \
+                               appsettings.json > appsettings.temp.json
+                            mv appsettings.temp.json appsettings.json
+                        '''
+                    }
+                }
+            }
+        }
+
         stage('Publish') {
             steps {
                 dir('src/Rise.Server') {
