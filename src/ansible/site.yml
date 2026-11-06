@@ -184,3 +184,6 @@
         state: restarted
 
 - import_playbook: node-exporter.yml
+
+- name: Install and configure Caddy
+   ansible.builtin.import_playbook: install-caddy-build.yml
