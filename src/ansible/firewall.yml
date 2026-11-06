@@ -86,7 +86,7 @@
         port: "8080"
         proto: tcp
         comment: "Jenkins webinterface"
-      when: "'buildservers' in group_names"
+      when: "'buildservers' in group_names or 'build_azure' in group_names or 'build' in group_names"
 
     - name: Activeer UFW
       community.general.ufw:
