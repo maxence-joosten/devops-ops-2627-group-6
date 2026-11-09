@@ -1142,4 +1142,4 @@
         state: restarted
 
 - name: Install and configure Caddy
-   ansible.builtin.import_playbook: install-caddy-monitoring.yml
+  ansible.builtin.import_playbook: install-caddy-monitoring.yml
