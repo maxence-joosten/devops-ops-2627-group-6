@@ -96,35 +96,35 @@
         content: |
           {% if caddy_https_enabled | bool %}
           {{ build_domain }} {
-              encode gzip
+            encode gzip
 
-              reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }} {
-                  header_up Host {host}
-                  header_up X-Real-IP {remote_host}
-                  header_up X-Forwarded-Host {host}
-                  header_up X-Forwarded-Port {port}
-                  header_up X-Forwarded-Proto {scheme}
-              }
+            reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }} {
+              header_up Host {host}
+              header_up X-Real-IP {remote_host}
+            }
 
-              log {
-                  output file /var/log/caddy/access.log
+            log {
+              output file /var/log/caddy/access.log {
+                roll_size 10MiB
+                roll_keep 5
               }
+            }
           }
           {% else %}
           :{{ caddy_http_port }} {
-              encode gzip
+            encode gzip
 
-              reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }} {
-                  header_up Host {host}
-                  header_up X-Real-IP {remote_host}
-                  header_up X-Forwarded-Host {host}
-                  header_up X-Forwarded-Port {port}
-                  header_up X-Forwarded-Proto {scheme}
-              }
+            reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }} {
+              header_up Host {host}
+              header_up X-Real-IP {remote_host}
+            }
 
-              log {
-                  output file /var/log/caddy/access.log
+            log {
+              output file /var/log/caddy/access.log {
+                roll_size 10MiB
+                roll_keep 5
               }
+            }
           }
           {% endif %}
         validate: "/usr/bin/caddy validate --config %s --adapter caddyfile"
@@ -138,16 +138,6 @@
         group: caddy
         mode: "0750"
 
-    # - name: Bind Jenkins op localhost
-    #   ansible.builtin.copy:
-    #     dest: /etc/systemd/system/jenkins.service.d/listen-localhost.conf
-    #     owner: root
-    #     group: root
-    #     mode: "0644"
-    #     content: |
-    #       [Service]
-    #       Environment="JENKINS_LISTEN_ADDRESS=127.0.0.1"
-    #   notify: Herstart Jenkins
     - name: Maak systemd override-map voor Jenkins aan
       ansible.builtin.file:
         path: /etc/systemd/system/jenkins.service.d
@@ -173,6 +163,16 @@
         enabled: true
         state: started
         daemon_reload: true
+
+    - name: Herstel Caddy-logbestand
+      ansible.builtin.file:
+        path: /var/log/caddy/access.log
+        state: touch
+        owner: caddy
+        group: caddy
+        mode: "0640"
+        access_time: preserve
+        modification_time: preserve
 
     - name: Start Caddy en activeer automatisch opstarten
       ansible.builtin.systemd:
