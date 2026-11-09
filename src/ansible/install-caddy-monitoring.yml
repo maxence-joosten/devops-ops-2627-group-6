@@ -138,6 +138,24 @@
         group: caddy
         mode: "0750"
 
+    - name: Herstel Caddy-logbestand
+      ansible.builtin.file:
+        path: /var/log/caddy/access.log
+        state: touch
+        owner: caddy
+        group: caddy
+        mode: "0640"
+        access_time: preserve
+        modification_time: preserve
+
+    - name: Maak Grafana-configuratiemap aan
+      ansible.builtin.file:
+        path: /etc/grafana/grafana.ini.d
+        state: directory
+        owner: root
+        group: grafana
+        mode: "0750"
+
     - name: Configureer Grafana root URL
       ansible.builtin.copy:
         dest: /etc/grafana/grafana.ini.d/kaag-reverse-proxy.ini
