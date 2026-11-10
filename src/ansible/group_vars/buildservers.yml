@@ -1,5 +1,7 @@
 # group_vars/buildservers.yml
 ---
 jenkins_internal_host: "127.0.0.1"
-jenkins_internal_port: 8080
-# jenkins_internal_url: "http://127.0.0.1:8080"
+# Jenkins zelf luistert intern op 8081, zodat Caddy poort 8080 kan gebruiken
+jenkins_internal_port: 8081
+# Publieke poort voor de GitHub-webhook van de devs (http://<ip>:8080/generic-webhook-trigger/...)
+jenkins_webhook_port: 8080

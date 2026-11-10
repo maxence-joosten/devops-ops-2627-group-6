@@ -87,6 +87,31 @@
         state: present
         update_cache: true
 
+    # Jenkins moet eerst naar zijn interne poort verhuizen, anders kan Caddy
+    # poort {{ jenkins_webhook_port }} niet openen (nog in gebruik door Jenkins).
+    - name: Maak systemd override-map voor Jenkins aan
+      ansible.builtin.file:
+        path: /etc/systemd/system/jenkins.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Bind Jenkins op localhost en de interne poort
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/jenkins.service.d/listen-localhost.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment="JENKINS_LISTEN_ADDRESS={{ jenkins_internal_host }}"
+          Environment="JENKINS_PORT={{ jenkins_internal_port }}"
+      notify: Herstart Jenkins
+
+    - name: Herstart Jenkins nu al als de poort gewijzigd is
+      ansible.builtin.meta: flush_handlers
+
     - name: Plaats Caddy-configuratie voor Jenkins
       ansible.builtin.copy:
         dest: /etc/caddy/Caddyfile
@@ -94,6 +119,24 @@
         group: caddy
         mode: "0644"
         content: |
+          # Poort {{ jenkins_webhook_port }}: blijft bereikbaar voor de GitHub-webhook van de devs
+          # (die webhook-URL gebruikt het IP-adres + poort {{ jenkins_webhook_port }}).
+          :{{ jenkins_webhook_port }} {
+            handle /generic-webhook-trigger/* {
+              reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }}
+            }
+            handle {
+          {% if caddy_https_enabled | bool %}
+              redir https://{{ build_domain }}{uri}
+          {% else %}
+              reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }} {
+                header_up Host {host}
+                header_up X-Real-IP {remote_host}
+              }
+          {% endif %}
+            }
+          }
+
           {% if caddy_https_enabled | bool %}
           {{ build_domain }} {
             encode gzip
@@ -137,25 +180,6 @@
         owner: caddy
         group: caddy
         mode: "0750"
-
-    - name: Maak systemd override-map voor Jenkins aan
-      ansible.builtin.file:
-        path: /etc/systemd/system/jenkins.service.d
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-
-    - name: Bind Jenkins op localhost
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/jenkins.service.d/listen-localhost.conf
-        owner: root
-        group: root
-        mode: "0644"
-        content: |
-          [Service]
-          Environment="JENKINS_LISTEN_ADDRESS=127.0.0.1"
-      notify: Herstart Jenkins
 
     - name: Zorg dat Jenkins actief is
       ansible.builtin.systemd:
