@@ -20,6 +20,16 @@ if status == "SUCCESS":
         f"**Status:** SUCCESS\n\n"
         f"🔍 **[Klik hier om naar de console output te gaan]({console_url})**"
     )
+elif status == "UNSTABLE":
+    title = "⚠️ Build & Deploy Geslaagd (met waarschuwingen)"
+    color = 16776960
+    description = (
+        f"**Job:** {job_name} (#{build_num})\n"
+        f"**Branch:** {dev_branch}\n"
+        f"**Status:** UNSTABLE\n\n"
+        f"De applicatie is gedeployed, maar `dotnet format` vond stijlfouten in de code.\n\n"
+        f"🔍 **[Klik hier om naar de console output te gaan]({console_url})**"
+    )
 else:
     title = "❌ Build of Deploy Gefaald"
     color = 15158332
