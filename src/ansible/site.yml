@@ -70,6 +70,25 @@
         state: started
         daemon_reload: true
 
+    # Docker is nodig voor de integratietests van de devs (Testcontainers start een tijdelijke MariaDB)
+    - name: Install Docker for Testcontainers
+      apt:
+        name: docker.io
+        state: present
+
+    - name: Enable and start Docker
+      systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Add jenkins user to docker group
+      user:
+        name: jenkins
+        groups: docker
+        append: true
+      notify: Restart Jenkins
+
     - name: Ensure Jenkins .ssh directory exists
       file:
         path: /var/lib/jenkins/.ssh
