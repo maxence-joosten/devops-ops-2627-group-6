@@ -46,8 +46,7 @@
         mode: '0644'
         content: |
           [mariadb]
-          general_log = ON
-          general_log_file = /var/lib/mysql/databankserver.log
+          general_log = OFF
           slow_query_log = ON
           slow_query_log_file = /var/lib/mysql/databankserver-slow.log
           long_query_time = 1
@@ -143,19 +142,6 @@
         group: alloy
         mode: '0640'
         content: |
-          local.file_match "mariadb_general" {
-            path_targets = [{
-              __path__ = "/var/lib/mysql/databankserver.log",
-              job = "mariadb_general",
-              host = "databankserver",
-            }]
-          }
-
-          loki.source.file "mariadb_general" {
-            targets = local.file_match.mariadb_general.targets
-            forward_to = [loki.write.remote.receiver]
-          }
-
           local.file_match "mariadb_slow" {
             path_targets = [{
               __path__ = "/var/lib/mysql/databankserver-slow.log",
