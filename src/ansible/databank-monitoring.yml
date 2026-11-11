@@ -1,13 +1,12 @@
 ---
 # Assisted by ChatGPT
 - name: Configure database logging, Alloy and Prometheus exporter
-  hosts: all
+  hosts: databankservers
   become: true
-  connection: local
   gather_facts: true
 
-  vars:
-    mariadb_exporter_password: '<redacted>'
+  vars_files:
+    - mysql_exporter_vault.yml
 
   tasks:
     # GRAFANA APT REPOSITORY
@@ -185,7 +184,7 @@
 
           loki.write "remote" {
             endpoint {
-              url = "http://192.168.56.30:3100/loki/api/v1/push"
+              url = "http://{{ env_monitoring_ip }}:3100/loki/api/v1/push"
             }
           }
       notify: Restart Alloy

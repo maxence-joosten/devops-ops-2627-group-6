@@ -1,3 +1,4 @@
+
 Vagrant.configure("2") do |config|
   config.vm.box = "ubuntu/jammy64"
 
@@ -105,6 +106,9 @@ Vagrant.configure("2") do |config|
       ansible.playbook = "/vagrant/src/ansible/appserver.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "appserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
     end
 
     # Tailscale installeren en configureren
@@ -145,6 +149,9 @@ Vagrant.configure("2") do |config|
       ansible.playbook = "/vagrant/src/ansible/monitoring.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "monitoringserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
     end
 
     # Tailscale installeren en configureren
@@ -185,12 +192,18 @@ Vagrant.configure("2") do |config|
       ansible.playbook = "/vagrant/src/ansible/database.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "databankserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
     end
 
     db.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/databank-monitoring.yml"
       ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
       ansible.limit = "databankserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
     end
 
     # Tailscale installeren en configureren

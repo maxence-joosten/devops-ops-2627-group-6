@@ -1,6 +1,6 @@
 ---
 - name: Install and configure Tailscale
-  hosts: test
+  hosts: all
   become: true
 
   vars_files:
@@ -40,5 +40,5 @@
           - '--auth-key={{ tailscale_auth_key }}'
           - '--hostname={{ inventory_hostname }}'
       when: tailscale_ip.rc != 0 or tailscale_ip.stdout | trim == ''
-      no_log: true
+      no_log: false
       changed_when: true
