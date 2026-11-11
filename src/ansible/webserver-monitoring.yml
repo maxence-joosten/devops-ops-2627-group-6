@@ -1,9 +1,8 @@
 ---
 # Assisted met ChatGPT
 - name: Configure webserver log monitoring
-  hosts: appserver_test
+  hosts: appservers
   become: true
-  connection: local
   gather_facts: true
 
   tasks:
@@ -68,7 +67,7 @@
             path_targets = [{
               __path__ = "/var/log/caddy/access.log",
               job      = "webserver",
-              host     = "appserver",
+              host     = "{{ inventory_hostname }}",
             }]
           }
 
@@ -79,7 +78,7 @@
 
           loki.write "remote" {
             endpoint {
-              url = "http://192.168.56.30:3100/loki/api/v1/push"
+              url = "http://{{ env_monitoring_ip }}:3100/loki/api/v1/push"
             }
           }
       notify: Restart Alloy
