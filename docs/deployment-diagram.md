@@ -11,92 +11,99 @@ flowchart TD
         Discord["Discord (DevChannel)"]
     end
 
-    %% Buildserver (Buiten Acceptatie Omgeving)
-    subgraph BuildEnv ["Omgeving: Buildserver"]
-        subgraph JenkinsHost ["Jenkins CI Platform (poort 8080)"]
-            subgraph DotNetPipeline [".NET Pipeline"]
+    %% Buildserver
+    subgraph BuildEnv ["Buildserver VM (20.19.88.80)"]
+        CaddyBuild["Caddy Reverse Proxy<br/>HTTP/HTTPS & Webhook poort"]
+        subgraph JenkinsHost ["Jenkins CI Platform (intern)"]
+            subgraph DotNetPipeline [".NET Pipeline (.NET 10 SDK)"]
                 StepCheckout["Git Checkout"]
                 StepRestore["dotnet restore & build"]
                 StepTest["dotnet test"]
-                StepPublish["dotnet publish / build"]
+                StepPublish["dotnet publish"]
             end
-            Artifact["RISE .NET App Artifact"]
+            Artifact["Rise.Server.dll Artifact"]
         end
+        AlloyBuild["Grafana Alloy<br/>Jenkins logs"]
         NodeBuild["Node Exporter<br/>poort 9100"]
     end
 
     %% Acceptatie Omgeving
-    subgraph AcceptanceEnv ["Acceptatie Omgeving"]
+    subgraph AcceptanceEnv ["Acceptatie Omgeving (Azure Cloud)"]
         
         %% App Server VM
-        subgraph AppServerVM ["AppServer VM"]
-            Caddy["Caddy reverse proxy<br/>HTTP poort 80"]
-            RiseApp["RISE .NET-applicatie<br/>127.0.0.1:5000"]
-            AlloyApp["Grafana Alloy<br/>Caddy access logs"]
+        subgraph AppServerVM ["AppServer VM (4.211.168.241)"]
+            CaddyApp["Caddy Reverse Proxy<br/>poort 80 / 443"]
+            RiseApp["RISE ASP.NET Core App<br/>rise.service (ops)<br/>127.0.0.1:5000"]
+            AlloyApp["Grafana Alloy<br/>/var/log/caddy/access.log"]
             NodeApp["Node Exporter<br/>poort 9100"]
         end
 
         %% Databank Server VM
-        subgraph DBServerVM ["DBServer VM"]
-            MariaDB[("MariaDB<br/>poort 3306<br/>database: kaagent")]
-            MariaDBExp["MariaDB Exporter<br/>poort 9104"]
-            AlloyDB["Grafana Alloy<br/>MariaDB-logs"]
+        subgraph DBServerVM ["DBServer VM (4.233.66.241)"]
+            MariaDB[("MariaDB (0.0.0.0:3306)<br/>DB: kaagent")]
+            BackupCron["Cron Backup Script<br/>02:00 -> /var/backups/mariadb"]
+            MariaDBExp["prometheus-mysqld-exporter<br/>poort 9104"]
+            AlloyDB["Grafana Alloy<br/>slow.log & mariadb-error.log"]
             NodeDB["Node Exporter<br/>poort 9100"]
         end
 
         %% Monitoring VM
-        subgraph MonitoringVM ["Monitoring VM"]
+        subgraph MonitoringVM ["Monitoring VM (52.143.154.208)"]
+            CaddyMon["Caddy Reverse Proxy<br/>poort 80 / 443"]
+            Grafana["Grafana<br/>poort 3000"]
             Prometheus["Prometheus<br/>poort 9090"]
             Loki["Loki<br/>poort 3100"]
-            Grafana["Grafana<br/>poort 3000"]
-            Blackbox["Blackbox Exporter<br/>poort 9115"]
+            Blackbox["Blackbox Exporter<br/>127.0.0.1:9115"]
+            AlloyMon["Grafana Alloy<br/>syslog & auth.log"]
             NodeMon["Node Exporter<br/>poort 9100"]
         end
     end
 
-    %% Interacties - Dev & Broncode
-    Dev -->|"git push / pull request"| Git
-    Git -->|"manual trigger"| JenkinsHost 
+    %% Interacties - Dev, Ops & Gebruiker
+    Dev -->|"git push"| Git
+    Git -->|"Webhook"| CaddyBuild
+    CaddyBuild -->|"Reverse proxy"| JenkinsHost
+    Ops -->|"Beheert via HTTPS / 8080"| CaddyBuild
+    Ops -->|"Bekijkt dashboards"| CaddyMon
+    CaddyMon -->|"Reverse proxy"| Grafana
+    User -->|"HTTP/HTTPS (80/443)"| CaddyApp
 
-    %% CI/CD Pipeline & Uitvoering
+    %% CI/CD Pipeline & Deployment
     JenkinsHost -->|"Triggert run"| DotNetPipeline
     StepCheckout --> StepRestore --> StepTest --> StepPublish --> Artifact
+    Artifact -->|"rsync + SSH (ops) -> /home/ops/rise-publish<br/>sudo systemctl restart rise"| RiseApp
+    Artifact -.->|"Database seeding (poort 3306)"| MariaDB
 
-    %% Deployments
-    Artifact -->|"SSH deployment"| RiseApp
-    Artifact -->|"MySQL-client: database seeding"| MariaDB
-
-    %% Discord Feedback Flow (Build & Deploy Status)
-    JenkinsHost -->|"Webhook: buildstatus (success/failure)"| Discord
-    Discord -.->|"Notificaties in DevChannel"| Dev
-
-    %% Beheer & Gebruikers
-    Ops -->|"Beheert & configureert"| JenkinsHost
-    Ops -->|"Bekijkt dashboards"| Grafana
-    User -->|"HTTPS / API requests"| Caddy
+    %% Discord Feedback Flow
+    JenkinsHost -->|"Webhook: build/deploy status"| Discord
+    Discord -.->|"Notificatie"| Dev
 
     %% Applicatie & Database Dataflow
-    Caddy -->|"HTTP proxy naar 127.0.0.1:5000"| RiseApp
-    RiseApp <-->|"MySQL op poort 3306"| MariaDB
+    CaddyApp -->|"Proxy -> 127.0.0.1:5000"| RiseApp
+    RiseApp <-->|"TCP 3306"| MariaDB
+    BackupCron -->|"mariadb-dump"| MariaDB
 
-    %% Logging Flow (Grafana Alloy -> Loki)
-    AlloyApp -->|"Caddy access logs (poort 3100)"| Loki
-    AlloyDB -->|"MariaDB-, slow-query- en errorlogs"| Loki
+    %% Logging Flow (Grafana Alloy -> Loki poort 3100)
+    AlloyApp -->|"Push job=webserver"| Loki
+    AlloyDB -->|"Push job=mariadb_slow / error"| Loki
+    AlloyMon -->|"Push job=syslog / auth (localhost)"| Loki
+    AlloyBuild -.->|"Push service_name=jenkins"| Loki
 
     %% Monitoring Flow (Prometheus Scrapes)
-    Prometheus -->|"metrics"| NodeBuild
-    Prometheus -->|"metrics"| NodeApp
-    Prometheus -->|"metrics"| NodeDB
-    Prometheus -->|"metrics"| NodeMon
-    Prometheus -->|"MariaDB-metrics (poort 9104)"| MariaDBExp
+    Prometheus -->|"Scrape 9100"| NodeBuild
+    Prometheus -->|"Scrape 9100"| NodeApp
+    Prometheus -->|"Scrape 9100"| NodeDB
+    Prometheus -->|"Scrape localhost:9100"| NodeMon
+    Prometheus -->|"Scrape 9104"| MariaDBExp
+    MariaDBExp -->|"127.0.0.1:3306 (exporter)"| MariaDB
 
     %% HTTP Health Check (Blackbox Exporter)
-    Prometheus -->|"HTTP health probe (poort 9115)"| Blackbox
-    Blackbox -.->|"HTTP-check"| Caddy
+    Prometheus -->|"Probe /probe (http_2xx)"| Blackbox
+    Blackbox -.->|"HTTP GET"| CaddyApp
 
     %% Grafana Data Sources
-    Grafana -->|"PromQL-query's"| Prometheus
-    Grafana -->|"LogQL-query's"| Loki
+    Grafana -->|"PromQL (localhost:9090)"| Prometheus
+    Grafana -->|"LogQL (localhost:3100)"| Loki
 
     %% Styling
     classDef roleStyle fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
@@ -108,9 +115,8 @@ flowchart TD
     
     class Dev,Ops,User,Git roleStyle;
     class Discord commStyle;
-    class JenkinsHost,StepCheckout,StepRestore,StepTest,StepPublish,Artifact,NodeBuild buildStyle;
-    class Caddy,RiseApp,AlloyApp,NodeApp appStyle;
-    class MariaDB,MariaDBExp,AlloyDB,NodeDB dbStyle;
-    class Prometheus,Loki,Grafana,Blackbox,NodeMon monitorStyle;
+    class CaddyBuild,JenkinsHost,StepCheckout,StepRestore,StepTest,StepPublish,Artifact,AlloyBuild,NodeBuild buildStyle;
+    class CaddyApp,RiseApp,AlloyApp,NodeApp appStyle;
+    class MariaDB,BackupCron,MariaDBExp,AlloyDB,NodeDB dbStyle;
+    class CaddyMon,Prometheus,Loki,Grafana,Blackbox,AlloyMon,NodeMon monitorStyle;
 ```
-
