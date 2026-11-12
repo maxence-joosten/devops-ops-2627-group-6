@@ -22,7 +22,7 @@
         proto: tcp
         comment: "SSH-toegang"
 
-    - name: Sta HTTP en HTTPS toe op de applicatieserver
+    - name: Sta HTTP en HTTPS toe voor Caddy (App-, Build- en Monitoringserver)
       community.general.ufw:
         rule: allow
         port: "{{ item }}"
@@ -31,15 +31,29 @@
       loop:
         - "80"
         - "443"
-      when: "'appservers' in group_names"
+      when: "'appservers' in group_names or 'buildservers' in group_names or 'monitoringservers' in group_names"
 
-    - name: Sta MariaDB enkel toe vanaf de applicatieserver
+    - name: Verwijder eventuele foutieve MariaDB-regel (dbserver naar zichzelf)
       community.general.ufw:
         rule: allow
         port: "3306"
         proto: tcp
         src: "{{ env_dbserver_ip }}"
-        comment: "MariaDB voor RISE-applicatie"
+        delete: true
+      when:
+        - "'databankservers' in group_names"
+        - env_dbserver_ip is defined
+
+    - name: Sta MariaDB enkel toe vanaf de applicatie- en buildserver
+      community.general.ufw:
+        rule: allow
+        port: "3306"
+        proto: tcp
+        src: "{{ item }}"
+        comment: "MariaDB voor RISE-applicatie en Jenkins seeding"
+      loop:
+        - "{{ env_appserver_ip }}"
+        - "{{ env_buildserver_ip }}"
       when: "'databankservers' in group_names"
 
     - name: Sta Node Exporter enkel toe vanaf de monitoringserver
@@ -60,7 +74,7 @@
         comment: "Prometheus MariaDB Exporter"
       when: "'databankservers' in group_names"
 
-    - name: Sta Loki enkel toe vanaf de applicatie- en databankserver
+    - name: Sta Loki enkel toe vanaf de applicatie-, databank- en buildserver
       community.general.ufw:
         rule: allow
         port: "3100"
@@ -70,22 +84,25 @@
       loop:
         - "{{ env_appserver_ip }}"
         - "{{ env_dbserver_ip }}"
+        - "{{ env_buildserver_ip }}"
       when: "'monitoringservers' in group_names"
 
-    - name: Sta Grafana toe voor beheerders
+    - name: Sta Grafana/Caddy HTTP-poort enkel toe indien HTTPS uitgeschakeld is
       community.general.ufw:
         rule: allow
-        port: "3000"
+        port: "{{ caddy_http_port | default('3000') }}"
         proto: tcp
-        comment: "Grafana dashboard"
-      when: "'monitoringservers' in group_names"
+        comment: "Grafana dashboard (lokaal HTTP)"
+      when:
+        - "'monitoringservers' in group_names"
+        - not (caddy_https_enabled | default(true) | bool)
 
-    - name: Sta Jenkins toe voor developers
+    - name: Sta Jenkins webhook-poort toe via Caddy
       community.general.ufw:
         rule: allow
-        port: "8080"
+        port: "{{ jenkins_webhook_port | default('8080') }}"
         proto: tcp
-        comment: "Jenkins webinterface"
+        comment: "Jenkins GitHub-webhook en HTTP-redirect via Caddy"
       when: "'buildservers' in group_names or 'build_azure' in group_names or 'build' in group_names"
 
     - name: Activeer UFW
