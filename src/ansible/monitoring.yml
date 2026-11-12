@@ -1,4 +1,4 @@
-# Assisted with Chatgpt
+# Assisted with ChatGPT
 ---
 - name: Configure monitoringserver
   hosts: monitoringservers
@@ -126,7 +126,7 @@
           scrape_configs:
             - job_name: "prometheus"
               static_configs:
-                - targets: ["{{ prometheus_listen_address }}"]
+                - targets: ["localhost:9090"]
 
             - job_name: "loki"
               static_configs:
@@ -401,8 +401,6 @@
         group: grafana
         mode: '0640'
       loop:
-        # NOTE: admin_password is only applied when Grafana initialises its database
-        # (first start). On an existing install use: grafana cli admin reset-admin-password
         - section: security
           option: admin_password
           value: '{{ grafana_admin_password }}'
@@ -1416,6 +1414,3 @@
         name: alloy
         enabled: true
         state: restarted
-
-- name: Install and configure Caddy
-  ansible.builtin.import_playbook: install-caddy-monitoring.yml

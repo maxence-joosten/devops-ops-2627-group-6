@@ -16,6 +16,7 @@
           - gpg
           - wget
           - ca-certificates
+          - logrotate
         state: present
         update_cache: true
 
@@ -53,6 +54,34 @@
           log_output = FILE
           log_error = /var/log/mysql/mariadb-error.log
       notify: Restart MariaDB
+
+    # MARIADB LOGROTATION
+    - name: Configure MariaDB log rotation
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/mariadb-custom
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          /var/lib/mysql/databankserver-slow.log /var/log/mysql/mariadb-error.log {
+              daily
+              rotate 14
+              missingok
+              notifempty
+              compress
+              delaycompress
+              dateext
+              create 0640 mysql mysql
+              su mysql mysql
+              sharedscripts
+              postrotate
+                  if /usr/bin/mariadb-admin --local ping >/dev/null 2>&1; then
+                      /usr/bin/mariadb-admin --local \
+                          flush-error-log \
+                          flush-slow-log
+                  fi
+              endscript
+          }
 
     # MARIADB PROMETHEUS EXPORTER
     - name: Install MariaDB Prometheus exporter
@@ -117,7 +146,7 @@
       ansible.builtin.systemd:
         name: prometheus-mysqld-exporter
         enabled: true
-        state: restarted
+        state: started
         daemon_reload: true
 
     # GRAFANA ALLOY
@@ -134,6 +163,7 @@
           - mysql
           - adm
         append: true
+      notify: Restart Alloy
 
     - name: Configure Alloy for MariaDB logs
       ansible.builtin.copy:
