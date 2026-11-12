@@ -194,7 +194,16 @@
           }
 
           loki.source.file "mariadb_error" {
-            targets = local.file_match.mariadb_error.targets
+            targets    = local.file_match.mariadb_error.targets
+            forward_to = [loki.process.mariadb_error.receiver]
+          }
+
+          loki.process "mariadb_error" {
+            stage.match {
+              selector = "{job=\"mariadb_error\"} !~ \"\\\\[ERROR\\\\]\""
+              action   = "drop"
+            }
+
             forward_to = [loki.write.remote.receiver]
           }
 
