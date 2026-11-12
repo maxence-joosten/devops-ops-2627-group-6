@@ -76,8 +76,8 @@
               sharedscripts
               postrotate
                   if /usr/bin/mariadb-admin --local ping >/dev/null 2>&1; then
-                      /usr/bin/mariadb-admin --local \
-                          flush-error-log \
+                      /usr/bin/mariadb-admin --local 
+                          flush-error-log 
                           flush-slow-log
                   fi
               endscript
