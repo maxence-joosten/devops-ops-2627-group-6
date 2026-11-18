@@ -1,4 +1,7 @@
 ---
+# ============================================================
+# Play 1: MariaDB + lokale backup + SSH-sleutel voor offsite kopie
+# ============================================================
 - name: Configure MariaDB on databankserver
   hosts: databankservers
   become: true
@@ -44,18 +47,14 @@
         state: present
         login_unix_socket: /var/run/mysqld/mysqld.sock
 
-  handlers:
-    - name: Restart MariaDB
-      ansible.builtin.systemd:
-        name: mariadb
-        state: restarted
-
-      # ---------- BACKUP ----------
-    - name: Install cron and gzip
+    # ---------- BACKUP (lokaal) ----------
+    - name: Install cron, gzip, rsync and openssh-client
       ansible.builtin.apt:
         name:
           - cron
           - gzip
+          - rsync
+          - openssh-client
         state: present
 
     - name: Create backup directory
@@ -65,6 +64,20 @@
         owner: root
         group: root
         mode: "0700"
+
+    # ---------- BACKUP (offsite naar monitoringserver) ----------
+    - name: Generate dedicated SSH key for backup transfer (root)
+      ansible.builtin.user:
+        name: root
+        generate_ssh_key: true
+        ssh_key_type: ed25519
+        ssh_key_file: .ssh/id_ed25519_backup
+        ssh_key_comment: "mariadb-backup@{{ inventory_hostname }}"
+
+    - name: Read public key of the backup transfer key
+      ansible.builtin.slurp:
+        src: /root/.ssh/id_ed25519_backup.pub
+      register: backup_pubkey
 
     - name: Install backup script
       ansible.builtin.copy:
@@ -76,18 +89,37 @@
           #!/bin/bash
           # Beheerd door Ansible - niet manueel aanpassen
           set -euo pipefail
+
           BACKUP_DIR=/var/backups/mariadb
           RETENTION_DAYS=7
           STAMP=$(date +%F_%H%M)
           FILE="$BACKUP_DIR/kaagent_${STAMP}.sql.gz"
 
+          REMOTE_USER=dbbackup
+          REMOTE_HOST={{ env_monitoring_ip }}
+          REMOTE_DIR=/var/backups/databank
+          SSH_KEY=/root/.ssh/id_ed25519_backup
+
+          # 1. Lokale backup
           mariadb-dump --single-transaction --routines --triggers --events \
             --databases kaagent | gzip > "$FILE.tmp"
+          gzip -t "$FILE.tmp"
           mv "$FILE.tmp" "$FILE"
 
-          # oude backups opruimen
+          # oude lokale backups opruimen
           find "$BACKUP_DIR" -name 'kaagent_*.sql.gz' -mtime +$RETENTION_DAYS -delete
-          logger -t mariadb-backup "Backup OK: $FILE"
+          logger -t mariadb-backup "Lokale backup OK: $FILE"
+
+          # 2. Kopie naar de monitoringserver (alle lokale backups, mist er een dan wordt die aangevuld)
+          if rsync -a \
+              -e "ssh -i $SSH_KEY -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15" \
+              "$BACKUP_DIR"/kaagent_*.sql.gz \
+              "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/"; then
+            logger -t mariadb-backup "Offsite kopie OK naar $REMOTE_HOST"
+          else
+            logger -t mariadb-backup -p user.err "Offsite kopie naar $REMOTE_HOST MISLUKT"
+            exit 1
+          fi
 
     - name: Schedule nightly backup at 02:00
       ansible.builtin.cron:
@@ -97,6 +129,72 @@
         user: root
         job: "/usr/local/sbin/mariadb-backup.sh"
 
+  handlers:
+    - name: Restart MariaDB
+      ansible.builtin.systemd:
+        name: mariadb
+        state: restarted
+
+# ============================================================
+# Play 2: Monitoringserver klaarzetten als backup-ontvanger
+# ============================================================
+- name: Prepare monitoringserver as backup target
+  hosts: monitoringservers
+  become: true
+
+  vars:
+    # Zelfde omgeving (test of accept) als deze monitoringserver
+    env_group: "{{ 'test' if 'test' in group_names else 'accept' }}"
+    db_hosts: "{{ groups[env_group] | intersect(groups['databankservers']) }}"
+
+  tasks:
+    - name: Install cron
+      ansible.builtin.apt:
+        name: cron
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create backup user 'dbbackup'
+      ansible.builtin.user:
+        name: dbbackup
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+        state: present
+
+    - name: Create directory for database backups
+      ansible.builtin.file:
+        path: /var/backups/databank
+        state: directory
+        owner: dbbackup
+        group: dbbackup
+        mode: "0700"
+
+    - name: Authorize the dbserver backup key (only from the dbserver IP)
+      ansible.posix.authorized_key:
+        user: dbbackup
+        key: "{{ hostvars[item].backup_pubkey.content | b64decode | trim }}"
+        key_options: 'restrict,from="{{ env_dbserver_ip }}"'
+        state: present
+      loop: "{{ db_hosts }}"
+
+    - name: Clean up database backups older than 14 days
+      ansible.builtin.cron:
+        name: "Cleanup database backups"
+        minute: "30"
+        hour: "3"
+        user: dbbackup
+        job: "find /var/backups/databank -name 'kaagent_*.sql.gz' -mtime +14 -delete"
+
+# ============================================================
+# Play 3: Eerste backup (nu de monitoringserver klaar is)
+# ============================================================
+- name: Run first backup on databankserver
+  hosts: databankservers
+  become: true
+
+  tasks:
     - name: Run a first backup right after setup (only if none exists yet)
       ansible.builtin.command:
         cmd: /usr/local/sbin/mariadb-backup.sh
