@@ -23,6 +23,67 @@
           - jq
         state: present
 
+    # unattended-upgrades vervangt de JDK terwijl Jenkins draait -> elke build faalt met
+    # "Failed to exec spawn helper" tot Jenkins herstart (11/11 en 20/11). De security-updates
+    # blijven aan; een timer herstart Jenkins automatisch zodra de JDK vervangen is en er geen build loopt.
+    - name: Install script that restarts Jenkins after a JDK upgrade
+      copy:
+        dest: /usr/local/sbin/jenkins-restart-after-jdk-upgrade.sh
+        mode: '0755'
+        content: |
+          #!/bin/bash
+          # Beheerd door Ansible (site.yml) - niet manueel aanpassen
+          set -euo pipefail
+
+          PID=$(systemctl show -p MainPID --value jenkins)
+          [[ "$PID" -gt 0 ]] || exit 0
+
+          # Gebruikt de draaiende JVM nog JDK-bestanden die door een update vervangen zijn?
+          grep -qE '/usr/lib/jvm/.*\(deleted\)' "/proc/$PID/maps" || exit 0
+
+          # Elk ander proces van user jenkins dan de JVM zelf = er loopt nog een build
+          if pgrep -u jenkins | grep -qvx "$PID"; then
+            logger -t jenkins-jdk-restart "JDK geüpdatet, maar er loopt nog een build; volgende poging later"
+            exit 0
+          fi
+
+          logger -t jenkins-jdk-restart "JDK geüpdatet en Jenkins is idle: Jenkins wordt herstart"
+          systemctl restart jenkins
+
+    - name: Install systemd service for the JDK restart check
+      copy:
+        dest: /etc/systemd/system/jenkins-restart-after-jdk-upgrade.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Restart Jenkins when its JDK was upgraded and no build is running
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/jenkins-restart-after-jdk-upgrade.sh
+
+    - name: Install systemd timer for the JDK restart check (every 10 minutes)
+      copy:
+        dest: /etc/systemd/system/jenkins-restart-after-jdk-upgrade.timer
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Check every 10 minutes whether Jenkins needs a restart after a JDK upgrade
+
+          [Timer]
+          OnCalendar=*:0/10
+          RandomizedDelaySec=30
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable the JDK restart timer
+      systemd:
+        name: jenkins-restart-after-jdk-upgrade.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
     - name: Download Jenkins repository key
       get_url:
         url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
