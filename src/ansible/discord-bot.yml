@@ -1,0 +1,65 @@
+---
+# Discord-bot met een knop die een build & deploy start (Jira RI2627G01-644). Enkel op accept (production).
+- name: Install Discord build bot
+  hosts: buildservers_accept
+  become: true
+
+  vars_files:
+    - discord-bot-vault.yml   # discord_bot_token, discord_build_channel_id
+
+  tasks:
+    - name: Install python3-venv
+      apt:
+        name: python3-venv
+        state: present
+
+    - name: Install discord.py in a virtualenv
+      pip:
+        name: discord.py==2.4.0
+        virtualenv: /opt/discord-build-bot/venv
+        virtualenv_command: python3 -m venv
+
+    - name: Copy bot script
+      copy:
+        src: discord_build_bot.py
+        dest: /opt/discord-build-bot/discord_build_bot.py
+        mode: '0644'
+      notify: Restart Discord bot
+
+    - name: Install systemd service for the bot
+      copy:
+        dest: /etc/systemd/system/discord-build-bot.service
+        mode: '0600'   # bevat het bot-token
+        content: |
+          [Unit]
+          Description=Discord bot with a build button for Jenkins
+          After=network-online.target
+
+          [Service]
+          Environment=DISCORD_BOT_TOKEN={{ discord_bot_token }}
+          Environment=DISCORD_CHANNEL_ID={{ discord_build_channel_id }}
+          Environment=DEV_BRANCH={{ env_dev_branch }}
+          Environment=JENKINS_WEBHOOK_URL=http://127.0.0.1:{{ jenkins_internal_port }}/generic-webhook-trigger/invoke?token=<redacted>
+          ExecStart=/opt/discord-build-bot/venv/bin/python /opt/discord-build-bot/discord_build_bot.py
+          Restart=always
+          RestartSec=10
+          DynamicUser=yes
+
+          [Install]
+          WantedBy=multi-user.target
+      no_log: true
+      notify: Restart Discord bot
+
+    - name: Enable and start the bot
+      systemd:
+        name: discord-build-bot
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Restart Discord bot
+      systemd:
+        name: discord-build-bot
+        state: restarted
+        daemon_reload: true
