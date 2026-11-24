@@ -24,7 +24,7 @@ pipeline {
     }
 
     stages {
-        stage('Determine Target Branch') {
+        stage('Prepare: Target Branch') {
             steps {
                 script {
                     env.DEV_BRANCH = sh(
@@ -48,7 +48,7 @@ pipeline {
             when { expression { env.SKIP_BUILD != 'true' } }
             stages {
 
-                stage('Checkout Ops Repository') {
+                stage('Prepare: Checkout Ops') {
                     steps {
                         git branch: 'main',
                             url: 'git@github.com-ops:HOGENT-RISE/devops-ops-2627-group-6.git'
@@ -56,7 +56,7 @@ pipeline {
                     }
                 }
 
-                stage('Checkout Developer Code') {
+                stage('Prepare: Checkout Dev') {
                     steps {
                         echo "Checking out developer branch: ${env.DEV_BRANCH}"
                         git branch: "${env.DEV_BRANCH}",
@@ -65,7 +65,7 @@ pipeline {
                     }
                 }
 
-                stage('Code Analysis & Linting') {
+                stage('Build: Linting') {
                     steps {
                         dir('src/Rise.Server') {
                             sh 'dotnet restore'
@@ -76,7 +76,7 @@ pipeline {
                     }
                 }
 
-                stage('Build') {
+                stage('Build: Compile') {
                     steps {
                         dir('src/Rise.Server') {
                             sh 'dotnet build --no-restore -c Release'
@@ -84,7 +84,7 @@ pipeline {
                     }
                 }
 
-                stage('Unit Tests') {
+                stage('Test: Unit Tests') {
                     steps {
                         // Falende tests laten de pipeline falen -> er wordt niet gedeployed.
                         // Uitzondering: de Export-tests van de devs falen op de buildserver met een
@@ -93,7 +93,7 @@ pipeline {
                     }
                 }
 
-                stage('Publish') {
+                stage('Deploy: Publish') {
                     steps {
                         dir('src/Rise.Server') {
                             sh 'dotnet publish --no-build -c Release -o ./publish'
@@ -101,7 +101,7 @@ pipeline {
                     }
                 }
 
-                stage('Deploy to Appserver') {
+                stage('Deploy: Appserver') {
                     steps {
                         sh """
                             rsync -avz --delete src/Rise.Server/publish/ ops@appserver:${PUBLISH_DIR}/
