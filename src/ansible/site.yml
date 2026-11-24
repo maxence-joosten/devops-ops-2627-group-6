@@ -251,6 +251,16 @@
         creates: /var/lib/jenkins/plugins/generic-webhook-trigger.jpi
       notify: Restart Jenkins
 
+    - name: Install Pipeline Stage View plugin + dependencies
+      command: >
+        java -jar /opt/jenkins-plugin-manager.jar
+        --war /usr/share/java/jenkins.war
+        --plugin-download-directory /var/lib/jenkins/plugins
+        --plugins pipeline-stage-view
+      args:
+        creates: /var/lib/jenkins/plugins/pipeline-stage-view.jpi
+      notify: Restart Jenkins
+
     - name: Make sure that jenkins-user stays owner of the plugins directory
       file:
         path: /var/lib/jenkins/plugins
