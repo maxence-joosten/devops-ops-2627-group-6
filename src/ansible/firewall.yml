@@ -105,6 +105,16 @@
         comment: "Jenkins GitHub-webhook en HTTP-redirect via Caddy"
       when: "'buildservers' in group_names or 'build_azure' in group_names or 'build' in group_names"
 
+    - name: Sta Prometheus enkel toe in lokale testomgeving
+      community.general.ufw:
+        rule: allow
+        port: "{{ prometheus_internal_port | default('9090') }}"
+        proto: tcp
+        comment: "Prometheus UI (enkel lokaal test)"
+      when:
+        - "'monitoringservers' in group_names"
+        - not (caddy_https_enabled | default(true) | bool)
+
     - name: Activeer UFW
       community.general.ufw:
         state: enabled

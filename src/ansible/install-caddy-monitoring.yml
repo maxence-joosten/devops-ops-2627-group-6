@@ -126,6 +126,16 @@
                   output file /var/log/caddy/access.log
               }
           }
+          http://{{ env_monitoring_ip }}:{{ prometheus_internal_port | default(9090) }} {
+              bind {{ env_monitoring_ip }}
+              encode gzip
+
+              reverse_proxy {{ prometheus_internal_host | default('127.0.0.1') }}:{{ prometheus_internal_port | default(9090) }}
+
+              log {
+                  output file /var/log/caddy/access.log
+              }
+          }
           {% endif %}
         validate: "/usr/bin/caddy validate --config %s --adapter caddyfile"
       notify: Herlaad Caddy
@@ -205,6 +215,30 @@
       until: caddy_http_check.rc == 0
       when: not (caddy_https_enabled | bool)
 
+    - name: Controleer Prometheus via Caddy op lokale monitoringserver
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --output
+          - /dev/null
+          - --connect-timeout
+          - "5"
+          - --max-time
+          - "15"
+          - "http://{{ env_monitoring_ip }}:{{ prometheus_internal_port }}/-/ready"
+      register: caddy_prometheus_check
+      changed_when: false
+      failed_when: false
+      retries: 10
+      delay: 3
+      until: caddy_prometheus_check.rc == 0
+      when:
+        - not (caddy_https_enabled | bool)
+        - prometheus_internal_host is defined
+        - prometheus_internal_port is defined
+
     - name: Controleer HTTPS op acceptatie-monitoringserver
       ansible.builtin.command:
         argv:
@@ -233,6 +267,12 @@
       ansible.builtin.systemd:
         name: caddy
         state: reloaded
+
+    - name: Herstart Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+        daemon_reload: true
 
     - name: Herstart Grafana
       ansible.builtin.systemd:
