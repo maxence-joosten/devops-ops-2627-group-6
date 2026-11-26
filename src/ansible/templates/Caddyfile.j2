@@ -11,6 +11,9 @@
         }
     }
 
+    @swagger path /swagger*
+    respond @swagger 404
+
     reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
 
     log {
@@ -19,6 +22,9 @@
 }
 {% else %}
 http://:{{ caddy_http_port }} {
+    @swagger path /swagger*
+    respond @swagger 404
+
     reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
 
     log {
