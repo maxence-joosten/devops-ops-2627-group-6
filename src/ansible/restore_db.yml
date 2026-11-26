@@ -1,13 +1,51 @@
 ---
-- name: Restore kaagent database from latest backup
-  hosts: databankservers
+- name: Controleer dat target_env is opgegeven
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Blokkeer uitvoering zonder expliciete omgeving (test of accept)
+      ansible.builtin.fail:
+        msg: "Geef verplicht een omgeving mee: -e target_env=test of -e target_env=accept"
+      when: target_env is not defined or target_env not in ['test', 'accept']
+
+- name: Stop webapplicatie vóór database-restore
+  hosts: "{{ target_env }}:&appservers"
   become: true
   tasks:
-    - name: Find latest backup
+    - name: Stop rise.service
+      ansible.builtin.systemd:
+        name: rise.service
+        state: stopped
+
+- name: Restore kaagent database
+  hosts: "{{ target_env }}:&databankservers"
+  become: true
+  tasks:
+    - name: Zoek nieuwste backup als backup_file niet is meegegeven
       ansible.builtin.shell: ls -1t /var/backups/mariadb/kaagent_*.sql.gz | head -1
       register: latest
       changed_when: false
+      when: backup_file is not defined or backup_file | length == 0
 
-    - name: Restore database
-      ansible.builtin.shell: "gunzip < {{ latest.stdout }} | mariadb"
+    - name: Bepaal het te herstellen bestand
+      ansible.builtin.set_fact:
+        target_backup: "{{ backup_file if (backup_file is defined and backup_file | length > 0) else latest.stdout }}"
+
+    - name: Controleer of het backupbestand bestaat en niet corrupt is
+      ansible.builtin.command:
+        cmd: "gzip -t {{ target_backup }}"
+      changed_when: false
+      failed_when: target_backup | length == 0
+
+    - name: Zet database terug in MariaDB
+      ansible.builtin.shell: "gunzip < {{ target_backup | quote }} | mariadb"
       changed_when: true
+
+- name: Start webapplicatie opnieuw na database-restore
+  hosts: "{{ target_env }}:&appservers"
+  become: true
+  tasks:
+    - name: Start rise.service
+      ansible.builtin.systemd:
+        name: rise.service
+        state: started
