@@ -67,11 +67,9 @@ pipeline {
 
                 stage('Build: Linting') {
                     steps {
-                        dir('src/Rise.Server') {
-                            sh 'dotnet restore'
-                            catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
-                                sh 'dotnet format --no-restore --verify-no-changes'
-                            }
+                        sh 'dotnet restore Rise.sln'
+                        catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
+                            sh 'dotnet format Rise.sln --no-restore --verify-no-changes'
                         }
                     }
                 }
