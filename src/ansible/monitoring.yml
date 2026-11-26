@@ -1,182 +1,100 @@
-# Assisted with ChatGPT
 ---
 - name: Configure monitoringserver
   hosts: monitoringservers
   become: true
-  gather_facts: true
+  gather_facts: false
 
   vars_files:
     - grafana_admin_vault.txt
 
   vars:
-    grafana_version: '13.3.1'
     prometheus_version: '3.13.5'
     loki_version: '3.6.20'
-    alloy_version: '1.21.3'
-    node_exporter_version: '1.12.1'
-    blackbox_exporter_version: '0.29.1'
     prometheus_retention: '30d'
     prometheus_listen_address: '127.0.0.1:9090'
     loki_retention: '720h'
-    monitoring_download_dir: /var/cache/monitoring-install
+    dl_dir: /var/cache/monitoring-install
+    gh: https://github.com
 
   tasks:
-    # ==========================================
-    # PROMETHEUS
-    # ==========================================
-
+    # ---------- Basis ----------
     - name: Install required packages
       ansible.builtin.apt:
-        name:
-          - wget
-          - tar
-          - unzip
-          - gpg
-          - ca-certificates
-          - prometheus-node-exporter
-          - prometheus-blackbox-exporter
+        name: [tar, unzip, gpg, ca-certificates, prometheus-node-exporter]
         state: present
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Create download directory
-      ansible.builtin.file:
-        path: '{{ monitoring_download_dir }}'
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
-
-    # ==========================================
-    # BLACKBOX EXPORTER - APPLICATIESTATUS
-    # ==========================================
-
-    - name: Configure Blackbox Exporter
-      ansible.builtin.copy:
-        dest: /etc/prometheus/blackbox.yml
-        owner: root
-        group: root
-        mode: '0644'
-        content: |
-          modules:
-            http_2xx:
-              prober: http
-              timeout: 5s
-              http:
-                method: GET
-                preferred_ip_protocol: ip4
-      notify: Restart Blackbox Exporter
-
-    - name: Create Prometheus user
+    - name: Create system users
       ansible.builtin.user:
-        name: prometheus
+        name: '{{ item }}'
         system: true
         shell: /usr/sbin/nologin
         create_home: false
+      loop: [prometheus, loki]
 
-    - name: Create Prometheus directories
+    - name: Create directories
       ansible.builtin.file:
         path: '{{ item.path }}'
         state: directory
         owner: '{{ item.owner }}'
-        group: '{{ item.group }}'
-        mode: '0755'
+        group: '{{ item.owner }}'
+        mode: '{{ item.mode | default("0755") }}'
       loop:
-        - { path: /etc/prometheus, owner: root, group: root }
-        - { path: /var/lib/prometheus, owner: prometheus, group: prometheus }
+        - { path: '{{ dl_dir }}', owner: root }
+        - { path: /etc/prometheus, owner: root }
+        - { path: /var/lib/prometheus, owner: prometheus }
+        - { path: /etc/loki, owner: root }
+        - { path: /var/lib/loki, owner: loki, mode: '0750' }
+        - { path: '{{ dl_dir }}/loki-{{ loki_version }}', owner: root }
 
+    # ---------- Prometheus ----------
     - name: Download Prometheus
       ansible.builtin.get_url:
-        url: 'https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz'
-        dest: '{{ monitoring_download_dir }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz'
-        checksum: 'sha256:https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/sha256sums.txt'
+        url: '{{ gh }}/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz'
+        dest: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.tar.gz'
+        checksum: 'sha256:{{ gh }}/prometheus/prometheus/releases/download/v{{ prometheus_version }}/sha256sums.txt'
         mode: '0644'
 
     - name: Extract Prometheus
       ansible.builtin.unarchive:
-        src: '{{ monitoring_download_dir }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz'
-        dest: '{{ monitoring_download_dir }}'
+        src: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.tar.gz'
+        dest: '{{ dl_dir }}'
         remote_src: true
-        creates: '{{ monitoring_download_dir }}/prometheus-{{ prometheus_version }}.linux-amd64/prometheus'
+        creates: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.linux-amd64/prometheus'
 
     - name: Install Prometheus binaries
       ansible.builtin.copy:
-        src: '{{ monitoring_download_dir }}/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}'
+        src: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}'
         dest: '/usr/local/bin/{{ item }}'
         remote_src: true
-        owner: root
-        group: root
         mode: '0755'
-      loop:
-        - prometheus
-        - promtool
+      loop: [prometheus, promtool]
       notify: Restart Prometheus
 
     - name: Configure Prometheus
       ansible.builtin.copy:
         dest: /etc/prometheus/prometheus.yml
-        owner: root
-        group: root
         mode: '0644'
         validate: '/usr/local/bin/promtool check config %s'
         content: |
-          global:
-            scrape_interval: 30s
-
+          global: { scrape_interval: 30s }
           scrape_configs:
-            - job_name: "prometheus"
+            - { job_name: prometheus, static_configs: [{ targets: ['localhost:9090'] }] }
+            - { job_name: loki, static_configs: [{ targets: ['localhost:3100'] }] }
+            - { job_name: grafana, static_configs: [{ targets: ['localhost:3000'] }] }
+            - job_name: node
               static_configs:
-                - targets: ["localhost:9090"]
-
-            - job_name: "loki"
-              static_configs:
-                - targets: ["localhost:3100"]
-
-            - job_name: "grafana"
-              static_configs:
-                - targets: ["localhost:3000"]
-
-            - job_name: "node"
-              static_configs:
-                - targets: ["{{ env_buildserver_ip }}:9100"]
-                  labels:
-                    host: "buildserver"
-                - targets: ["{{ env_appserver_ip }}:9100"]
-                  labels:
-                    host: "appserver"
-                - targets: ["localhost:9100"]
-                  labels:
-                    host: "monitoringserver"
-                - targets: ["{{ env_dbserver_ip }}:9100"]
-                  labels:
-                    host: "databankserver"
-
-            - job_name: "mariadb"
-              static_configs:
-                - targets: ["{{ env_dbserver_ip }}:9104"]
-
-            - job_name: "appserver_http"
-              scrape_interval: 1m
-              metrics_path: /probe
-              params:
-                module: [http_2xx]
-              static_configs:
-                - targets:
-                    - http://{{ env_appserver_ip }}
-              relabel_configs:
-                - source_labels: [__address__]
-                  target_label: __param_target
-                - source_labels: [__param_target]
-                  target_label: instance
-                - target_label: __address__
-                  replacement: 127.0.0.1:9115
+                - { targets: ['{{ env_buildserver_ip }}:9100'], labels: { host: buildserver } }
+                - { targets: ['{{ env_appserver_ip }}:9100'], labels: { host: appserver } }
+                - { targets: ['localhost:9100'], labels: { host: monitoringserver } }
+                - { targets: ['{{ env_dbserver_ip }}:9100'], labels: { host: databankserver } }
+            - { job_name: mariadb, static_configs: [{ targets: ['{{ env_dbserver_ip }}:9104'] }] }
       notify: Restart Prometheus
 
     - name: Configure Prometheus service
       ansible.builtin.copy:
         dest: /etc/systemd/system/prometheus.service
-        owner: root
-        group: root
         mode: '0644'
         content: |
           [Unit]
@@ -187,7 +105,6 @@
           [Service]
           User=prometheus
           Group=prometheus
-          Type=simple
           ExecStart=/usr/local/bin/prometheus \
             --config.file=/etc/prometheus/prometheus.yml \
             --storage.tsdb.path=/var/lib/prometheus \
@@ -205,91 +122,39 @@
           WantedBy=multi-user.target
       notify: Restart Prometheus
 
-    # ==========================================
-    # NODE EXPORTER
-    # ==========================================
-
-    - name: Enable Node Exporter
-      ansible.builtin.systemd:
-        name: prometheus-node-exporter
-        enabled: true
-        state: started
-
-    # ==========================================
-    # LOKI
-    # ==========================================
-
-    - name: Create Loki user
-      ansible.builtin.user:
-        name: loki
-        system: true
-        shell: /usr/sbin/nologin
-        create_home: false
-
-    - name: Create Loki directories
-      ansible.builtin.file:
-        path: '{{ item.path }}'
-        state: directory
-        owner: '{{ item.owner }}'
-        group: '{{ item.group }}'
-        mode: '{{ item.mode }}'
-      loop:
-        - { path: /etc/loki, owner: root, group: root, mode: '0755' }
-        - { path: /var/lib/loki, owner: loki, group: loki, mode: '0750' }
-        - { path: /var/lib/loki/chunks, owner: loki, group: loki, mode: '0750' }
-        - { path: /var/lib/loki/rules, owner: loki, group: loki, mode: '0750' }
-        - {
-            path: /var/lib/loki/compactor,
-            owner: loki,
-            group: loki,
-            mode: '0750',
-          }
-
+    # ---------- Loki ----------
     - name: Download Loki
       ansible.builtin.get_url:
-        url: 'https://github.com/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip'
-        dest: '{{ monitoring_download_dir }}/loki-{{ loki_version }}-linux-amd64.zip'
-        checksum: 'sha256:https://github.com/grafana/loki/releases/download/v{{ loki_version }}/SHA256SUMS'
+        url: '{{ gh }}/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip'
+        dest: '{{ dl_dir }}/loki-{{ loki_version }}-linux-amd64.zip'
+        checksum: 'sha256:{{ gh }}/grafana/loki/releases/download/v{{ loki_version }}/SHA256SUMS'
         mode: '0644'
-
-    - name: Create Loki extract directory
-      ansible.builtin.file:
-        path: '{{ monitoring_download_dir }}/loki-{{ loki_version }}'
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
 
     - name: Extract Loki
       ansible.builtin.unarchive:
-        src: '{{ monitoring_download_dir }}/loki-{{ loki_version }}-linux-amd64.zip'
-        dest: '{{ monitoring_download_dir }}/loki-{{ loki_version }}'
+        src: '{{ dl_dir }}/loki-{{ loki_version }}-linux-amd64.zip'
+        dest: '{{ dl_dir }}/loki-{{ loki_version }}'
         remote_src: true
-        creates: '{{ monitoring_download_dir }}/loki-{{ loki_version }}/loki-linux-amd64'
+        creates: '{{ dl_dir }}/loki-{{ loki_version }}/loki-linux-amd64'
 
     - name: Install Loki binary
       ansible.builtin.copy:
-        src: '{{ monitoring_download_dir }}/loki-{{ loki_version }}/loki-linux-amd64'
+        src: '{{ dl_dir }}/loki-{{ loki_version }}/loki-linux-amd64'
         dest: /usr/local/bin/loki
         remote_src: true
-        owner: root
-        group: root
         mode: '0755'
       notify: Restart Loki
 
     - name: Configure Loki
       ansible.builtin.copy:
         dest: /etc/loki/config.yml
-        owner: root
         group: loki
         mode: '0640'
         validate: '/usr/local/bin/loki -config.file=%s -verify-config'
         content: |
           auth_enabled: false
-
           server:
             http_listen_port: 3100
-
           common:
             path_prefix: /var/lib/loki
             storage:
@@ -299,28 +164,21 @@
             replication_factor: 1
             ring:
               instance_addr: 127.0.0.1
-              kvstore:
-                store: inmemory
-
+              kvstore: { store: inmemory }
           schema_config:
             configs:
               - from: "2025-01-01"
                 store: tsdb
                 object_store: filesystem
                 schema: v13
-                index:
-                  prefix: index_
-                  period: 24h
-
+                index: { prefix: index_, period: 24h }
           limits_config:
             allow_structured_metadata: true
             retention_period: {{ loki_retention }}
-
           compactor:
             working_directory: /var/lib/loki/compactor
             retention_enabled: true
             delete_request_store: filesystem
-
           analytics:
             reporting_enabled: false
       notify: Restart Loki
@@ -328,8 +186,6 @@
     - name: Configure Loki service
       ansible.builtin.copy:
         dest: /etc/systemd/system/loki.service
-        owner: root
-        group: root
         mode: '0644'
         content: |
           [Unit]
@@ -340,7 +196,6 @@
           [Service]
           User=loki
           Group=loki
-          Type=simple
           ExecStart=/usr/local/bin/loki -config.file=/etc/loki/config.yml
           Restart=on-failure
           RestartSec=5
@@ -353,41 +208,32 @@
           WantedBy=multi-user.target
       notify: Restart Loki
 
-    # ==========================================
-    # GRAFANA REPOSITORY
-    # ==========================================
-
+    # ---------- Grafana + Alloy (APT) ----------
     - name: Create APT keyring directory
       ansible.builtin.file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: '0755'
+        { path: /etc/apt/keyrings, state: directory, mode: '0755' }
 
     - name: Download Grafana signing key
       ansible.builtin.get_url:
         url: https://apt.grafana.com/gpg.key
-        dest: '{{ monitoring_download_dir }}/grafana.key'
+        dest: /etc/apt/keyrings/grafana.asc
         mode: '0644'
 
-    - name: Install Grafana signing key
-      ansible.builtin.command:
-        cmd: 'gpg --dearmor --yes -o /etc/apt/keyrings/grafana.gpg {{ monitoring_download_dir }}/grafana.key'
-        creates: /etc/apt/keyrings/grafana.gpg
+    - name: Remove old Grafana repository
+      ansible.builtin.lineinfile:
+        path: /etc/apt/sources.list.d/grafana.list
+        regexp: 'signed-by=/etc/apt/keyrings/grafana\.gpg'
+        state: absent
+        create: false
 
     - name: Add Grafana APT repository
       ansible.builtin.apt_repository:
-        repo: 'deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main'
+        repo: 'deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main'
         filename: grafana
-        state: present
 
-    # ==========================================
-    # GRAFANA
-    # ==========================================
-
-    - name: Install Grafana
+    - name: Install Grafana and Alloy
       ansible.builtin.apt:
-        name:
-          - grafana
+        name: [grafana, alloy]
         state: present
         update_cache: true
 
@@ -397,61 +243,51 @@
         section: '{{ item.section }}'
         option: '{{ item.option }}'
         value: '{{ item.value }}'
-        owner: root
         group: grafana
         mode: '0640'
       loop:
-        - section: security
-          option: admin_password
-          value: '{{ grafana_admin_password }}'
-        - section: users
-          option: allow_sign_up
-          value: 'false'
-        - section: analytics
-          option: reporting_enabled
-          value: 'false'
+        - {
+            section: security,
+            option: admin_password,
+            value: '{{ grafana_admin_password }}',
+          }
+        - { section: users, option: allow_sign_up, value: 'false' }
+        - { section: analytics, option: reporting_enabled, value: 'false' }
       no_log: true
       notify: Restart Grafana
 
     - name: Configure Grafana datasources
       ansible.builtin.copy:
         dest: /etc/grafana/provisioning/datasources/monitoring.yml
-        owner: root
         group: grafana
         mode: '0640'
         content: |
           apiVersion: 1
-
           datasources:
-            - name: Prometheus
-              type: prometheus
-              uid: prometheus
-              access: proxy
-              url: http://localhost:9090
-              isDefault: true
-              editable: false
-
-            - name: Loki
-              type: loki
-              uid: loki
-              access: proxy
-              url: http://localhost:3100
-              editable: false
+            - { name: Prometheus, type: prometheus, uid: prometheus, access: proxy, url: 'http://localhost:9090', isDefault: true, editable: false }
+            - { name: Loki, type: loki, uid: loki, access: proxy, url: 'http://localhost:3100', editable: false }
       notify: Restart Grafana
 
-    # ==========================================
-    # GRAFANA DASHBOARD 1860
-    # ==========================================
-
+    # ---------- Dashboards ----------
     - name: Create Grafana dashboards directory
       ansible.builtin.file:
         path: /var/lib/grafana/dashboards
         state: directory
         owner: grafana
         group: grafana
-        mode: '0755'
 
-    - name: Download Node Exporter Full dashboard
+    - name: Configure Grafana dashboard provisioning
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/dashboards/dashboards.yml
+        group: grafana
+        mode: '0644'
+        content: |
+          apiVersion: 1
+          providers:
+            - { name: Dashboards, orgId: 1, type: file, options: { path: /var/lib/grafana/dashboards } }
+      notify: Restart Grafana
+
+    - name: Download Node Exporter Full dashboard (1860)
       ansible.builtin.get_url:
         url: https://grafana.com/api/dashboards/1860/revisions/latest/download
         dest: /var/lib/grafana/dashboards/node-exporter-full.json
@@ -460,960 +296,117 @@
         mode: '0644'
       notify: Restart Grafana
 
-    - name: Rename Node Exporter Full dashboard to System Metrics
+    - name: Adjust Node Exporter Full dashboard (title + datasource)
       ansible.builtin.replace:
         path: /var/lib/grafana/dashboards/node-exporter-full.json
-        regexp: '"title"\s*:\s*"Node Exporter Full"'
-        replace: '"title": "System Metrics"'
+        regexp: '{{ item.regexp }}'
+        replace: '{{ item.replace }}'
+      loop:
+        - {
+            regexp: '"title"\s*:\s*"Node Exporter Full"',
+            replace: '"title": "System Metrics"',
+          }
+        - { regexp: '\$\{DS_PROMETHEUS\}', replace: 'prometheus' }
       notify: Restart Grafana
 
-    - name: Point Node Exporter Full dashboard at the provisioned Prometheus datasource
-      ansible.builtin.replace:
-        path: /var/lib/grafana/dashboards/node-exporter-full.json
-        regexp: '\$\{DS_PROMETHEUS\}'
-        replace: 'prometheus'
-      notify: Restart Grafana
-
-    - name: Configure Grafana dashboard provisioning
-      ansible.builtin.copy:
-        dest: /etc/grafana/provisioning/dashboards/node-exporter.yml
-        owner: root
-        group: grafana
-        mode: '0644'
-        content: |
-          apiVersion: 1
-          providers:
-            - name: Node Exporter
-              orgId: 1
-              folder: ''
-              type: file
-              disableDeletion: false
-              editable: true
-              options:
-                path: /var/lib/grafana/dashboards
-      notify: Restart Grafana
-
-    # ==========================================
-    # MARIADB MONITORING DASHBOARD
-    # ==========================================
-
-    - name: Create MariaDB monitoring dashboard
+    - name: Create MariaDB dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/mariadb-logs.json
         owner: grafana
         group: grafana
         mode: '0644'
         content: |
-          {
-            "uid": "mariadb-logs",
-            "title": "MariaDB Monitoring",
-            "tags": ["mariadb", "database", "monitoring", "logs"],
-            "timezone": "browser",
-            "schemaVersion": 39,
-            "version": 2,
-            "refresh": "30s",
-            "time": {
-              "from": "now-1h",
-              "to": "now"
-            },
-            "panels": [
-              {
-                "id": 1,
-                "title": "Queries per seconde",
-                "type": "timeseries",
-                "datasource": {
-                  "type": "prometheus",
-                  "uid": "prometheus"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 12,
-                  "x": 0,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "expr": "rate(mysql_global_status_queries{job=\"mariadb\"}[5m])",
-                    "legendFormat": "Queries/sec",
-                    "refId": "A"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "ops",
-                    "decimals": 2
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "legend": {
-                    "displayMode": "list",
-                    "placement": "bottom"
-                  },
-                  "tooltip": {
-                    "mode": "multi"
-                  }
-                }
-              },
-              {
-                "id": 2,
-                "title": "Totaal aantal queries",
-                "type": "stat",
-                "datasource": {
-                  "type": "prometheus",
-                  "uid": "prometheus"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 6,
-                  "x": 12,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "expr": "mysql_global_status_queries{job=\"mariadb\"}",
-                    "refId": "A",
-                    "instant": true
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "calcs": ["lastNotNull"],
-                    "fields": "",
-                    "values": false
-                  },
-                  "colorMode": "value",
-                  "graphMode": "area",
-                  "orientation": "auto",
-                  "textMode": "auto"
-                }
-              },
-              {
-                "id": 3,
-                "title": "Totaal aantal slow queries",
-                "type": "stat",
-                "datasource": {
-                  "type": "prometheus",
-                  "uid": "prometheus"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 6,
-                  "x": 18,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "expr": "mysql_global_status_slow_queries{job=\"mariadb\"}",
-                    "refId": "A",
-                    "instant": true
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "calcs": ["lastNotNull"],
-                    "fields": "",
-                    "values": false
-                  },
-                  "colorMode": "value",
-                  "graphMode": "area",
-                  "orientation": "auto",
-                  "textMode": "auto"
-                }
-              },
-              {
-                "id": 4,
-                "title": "Actieve databaseverbindingen",
-                "type": "timeseries",
-                "datasource": {
-                  "type": "prometheus",
-                  "uid": "prometheus"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 12,
-                  "x": 0,
-                  "y": 8
-                },
-                "targets": [
-                  {
-                    "expr": "mysql_global_status_threads_connected{job=\"mariadb\"}",
-                    "legendFormat": "Verbonden threads",
-                    "refId": "A"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "legend": {
-                    "displayMode": "list",
-                    "placement": "bottom"
-                  },
-                  "tooltip": {
-                    "mode": "single"
-                  }
-                }
-              },
-              {
-                "id": 5,
-                "title": "Actieve database-threads",
-                "type": "timeseries",
-                "datasource": {
-                  "type": "prometheus",
-                  "uid": "prometheus"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 12,
-                  "x": 12,
-                  "y": 8
-                },
-                "targets": [
-                  {
-                    "expr": "mysql_global_status_threads_running{job=\"mariadb\"}",
-                    "legendFormat": "Actieve threads",
-                    "refId": "A"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "legend": {
-                    "displayMode": "list",
-                    "placement": "bottom"
-                  },
-                  "tooltip": {
-                    "mode": "single"
-                  }
-                }
-              },
-              {
-                "id": 6,
-                "title": "MariaDB Slow Queries",
-                "type": "logs",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 9,
-                  "w": 24,
-                  "x": 0,
-                  "y": 16
-                },
-                "targets": [
-                  {
-                    "expr": "{job=\"mariadb_slow\"}",
-                    "refId": "A"
-                  }
-                ],
-                "options": {
-                  "showTime": true,
-                  "showLabels": true,
-                  "wrapLogMessage": true,
-                  "sortOrder": "Descending"
-                }
-              },
-              {
-                "id": 7,
-                "title": "MariaDB Errors",
-                "type": "logs",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 9,
-                  "w": 24,
-                  "x": 0,
-                  "y": 25
-                },
-                "targets": [
-                  {
-                    "expr": "{job=\"mariadb_error\"}",
-                    "refId": "A"
-                  }
-                ],
-                "options": {
-                  "showTime": true,
-                  "showLabels": true,
-                  "wrapLogMessage": true,
-                  "sortOrder": "Descending"
-                }
-              }
-            ]
-          }
+          {"uid":"mariadb-logs","title":"MariaDB Monitoring","tags":["mariadb","database","logs"],"timezone":"browser","schemaVersion":39,"refresh":"30s","time":{"from":"now-1h","to":"now"},"panels":[
+          {"id":1,"title":"Queries per seconde","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":0,"y":0},"fieldConfig":{"defaults":{"unit":"ops","decimals":2}},"targets":[{"refId":"A","expr":"rate(mysql_global_status_queries{job=\"mariadb\"}[5m])","legendFormat":"Queries/sec"}]},
+          {"id":2,"title":"Totaal aantal queries (7d)","type":"stat","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":6,"x":12,"y":0},"fieldConfig":{"defaults":{"unit":"short","decimals":0}},"targets":[{"refId":"A","instant":true,"expr":"round(increase(mysql_global_status_queries{job=\"mariadb\"}[7d]))"}]},
+          {"id":3,"title":"Aantal slow queries (7d)","type":"stat","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":6,"x":18,"y":0},"fieldConfig":{"defaults":{"unit":"short","decimals":0}},"targets":[{"refId":"A","instant":true,"expr":"round(increase(mysql_global_status_slow_queries{job=\"mariadb\"}[7d]))"}]},
+          {"id":4,"title":"Actieve databaseverbindingen","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":0,"y":8},"targets":[{"refId":"A","expr":"mysql_global_status_threads_connected{job=\"mariadb\"}","legendFormat":"Verbonden threads"}]},
+          {"id":5,"title":"Actieve database-threads","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":12,"y":8},"targets":[{"refId":"A","expr":"mysql_global_status_threads_running{job=\"mariadb\"}","legendFormat":"Actieve threads"}]},
+          {"id":6,"title":"MariaDB Slow Queries","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":16},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_slow\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
+          {"id":7,"title":"MariaDB Errors","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":25},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
+          {"id":8,"title":"MariaDB Warnings","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":34},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"} |= \"[Warning]\""}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}}
+          ]}
       notify: Restart Grafana
 
-    - name: Create Caddy webserver logs dashboard
+    - name: Create webserver logs dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/webserver-logs.json
         owner: grafana
         group: grafana
         mode: '0644'
         content: |
-          {
-            "uid": "webserver-logs",
-            "title": "Applicatie / Webserver logs",
-            "tags": [
-              "webserver",
-              "caddy",
-              "loki"
-            ],
-            "timezone": "browser",
-            "schemaVersion": 39,
-            "version": 1,
-            "refresh": "30s",
-            "time": {
-              "from": "now-15m",
-              "to": "now"
-            },
-            "panels": [
-              {
-                "id": 1,
-                "title": "Recente webserverlogs",
-                "type": "logs",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 10,
-                  "w": 24,
-                  "x": 0,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "{job=\"webserver\"}",
-                    "queryType": "range"
-                  }
-                ],
-                "options": {
-                  "showTime": true,
-                  "showLabels": true,
-                  "showCommonLabels": false,
-                  "wrapLogMessage": true,
-                  "prettifyLogMessage": false,
-                  "enableLogDetails": true,
-                  "sortOrder": "Descending",
-                  "dedupStrategy": "none"
-                }
-              },
-              {
-                "id": 2,
-                "title": "HTTP-fouten (status >= 400)",
-                "type": "logs",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 9,
-                  "w": 24,
-                  "x": 0,
-                  "y": 15
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "{job=\"webserver\"} | json | __error__=\"\" | status >= 400",
-                    "queryType": "range"
-                  }
-                ],
-                "options": {
-                  "showTime": true,
-                  "showLabels": true,
-                  "showCommonLabels": false,
-                  "wrapLogMessage": true,
-                  "enableLogDetails": true,
-                  "sortOrder": "Descending",
-                  "dedupStrategy": "none"
-                }
-              },
-              {
-                "id": 3,
-                "title": "Aantal requests (laatste 5 minuten)",
-                "type": "stat",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 5,
-                  "w": 12,
-                  "x": 0,
-                  "y": 10
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "sum(count_over_time({job=\"webserver\"}[5m]))",
-                    "queryType": "instant"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "calcs": [
-                      "lastNotNull"
-                    ],
-                    "fields": "",
-                    "values": false
-                  },
-                  "orientation": "auto",
-                  "textMode": "auto",
-                  "colorMode": "value",
-                  "graphMode": "area",
-                  "justifyMode": "auto"
-                }
-              },
-              {
-                "id": 4,
-                "title": "HTTP-fouten (laatste 5 minuten)",
-                "type": "stat",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 5,
-                  "w": 12,
-                  "x": 12,
-                  "y": 10
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "sum(count_over_time({job=\"webserver\"} | json | __error__=\"\" | status >= 400 [5m]))",
-                    "queryType": "instant"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "calcs": [
-                      "lastNotNull"
-                    ],
-                    "fields": "",
-                    "values": false
-                  },
-                  "orientation": "auto",
-                  "textMode": "auto",
-                  "colorMode": "value",
-                  "graphMode": "area",
-                  "justifyMode": "auto"
-                }
-              }
-            ],
-            "templating": {
-              "list": []
-            },
-            "annotations": {
-              "list": []
-            },
-            "links": []
-          }
+          {"uid":"webserver-logs","title":"Applicatie / Webserver logs","tags":["webserver","caddy","loki"],"timezone":"browser","schemaVersion":39,"refresh":"30s","time":{"from":"now-15m","to":"now"},"panels":[
+          {"id":3,"title":"Aantal requests (laatste 7 dagen)","type":"stat","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":5,"w":12,"x":0,"y":0},"fieldConfig":{"defaults":{"unit":"short","decimals":0}},"targets":[{"refId":"A","queryType":"instant","expr":"sum(count_over_time({job=\"webserver\"}[7d]))"}]},
+          {"id":4,"title":"HTTP-fouten (laatste 7 dagen)","type":"stat","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":5,"w":12,"x":12,"y":0},"fieldConfig":{"defaults":{"unit":"short","decimals":0}},"targets":[{"refId":"A","queryType":"instant","expr":"sum(count_over_time({job=\"webserver\"} | json | __error__=\"\" | status >= 400 [7d]))"}]},
+          {"id":1,"title":"Recente webserverlogs","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":10,"w":24,"x":0,"y":5},"targets":[{"refId":"A","expr":"{job=\"webserver\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"enableLogDetails":true,"sortOrder":"Descending"}},
+          {"id":2,"title":"HTTP-fouten (status >= 400)","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":15},"targets":[{"refId":"A","expr":"{job=\"webserver\"} | json | __error__=\"\" | status >= 400"}],"options":{"showTime":true,"wrapLogMessage":true,"enableLogDetails":true,"sortOrder":"Descending"}}
+          ]}
       notify: Restart Grafana
 
-    # ==========================================
-    # JENKINS BUILD MONITORING DASHBOARD
-    # ==========================================
-
-    - name: Create Jenkins build monitoring dashboard
+    - name: Create Jenkins dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/jenkins-build-monitoring.json
         owner: grafana
         group: grafana
         mode: '0644'
         content: |
-          {
-            "uid": "jenkins-build-monitoring",
-            "title": "Jenkins Build Monitoring",
-            "tags": [
-              "jenkins",
-              "ci-cd",
-              "loki"
-            ],
-            "timezone": "browser",
-            "schemaVersion": 39,
-            "version": 2,
-            "refresh": "30s",
-            "time": {
-              "from": "now-24h",
-              "to": "now"
-            },
-            "panels": [
-              {
-                "id": 1,
-                "title": "Applicatie status",
-                "type": "stat",
-                "datasource": {
-                  "type": "prometheus",
-                  "uid": "prometheus"
-                },
-                "gridPos": {
-                  "h": 5,
-                  "w": 8,
-                  "x": 0,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "probe_success{job=\"appserver_http\"}",
-                    "instant": true,
-                    "range": false
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "mappings": [
-                      {
-                        "type": "value",
-                        "options": {
-                          "0": {
-                            "text": "DOWN",
-                            "color": "red"
-                          },
-                          "1": {
-                            "text": "RUNNING",
-                            "color": "green"
-                          }
-                        }
-                      }
-                    ],
-                    "thresholds": {
-                      "mode": "absolute",
-                      "steps": [
-                        {
-                          "color": "red",
-                          "value": null
-                        },
-                        {
-                          "color": "green",
-                          "value": 1
-                        }
-                      ]
-                    },
-                    "color": {
-                      "mode": "thresholds"
-                    },
-                    "noValue": "GEEN GEGEVENS"
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "values": false,
-                    "calcs": [
-                      "lastNotNull"
-                    ],
-                    "fields": ""
-                  },
-                  "orientation": "auto",
-                  "textMode": "value",
-                  "colorMode": "background",
-                  "graphMode": "none",
-                  "justifyMode": "center"
-                }
-              },
-              {
-                "id": 2,
-                "title": "Geslaagde builds (24 uur)",
-                "type": "stat",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 5,
-                  "w": 8,
-                  "x": 8,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: SUCCESS\" [24h]))",
-                    "queryType": "instant"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "color": {
-                      "mode": "fixed",
-                      "fixedColor": "green"
-                    },
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "calcs": [
-                      "lastNotNull"
-                    ],
-                    "fields": "",
-                    "values": false
-                  },
-                  "colorMode": "background",
-                  "graphMode": "none",
-                  "textMode": "value",
-                  "justifyMode": "center"
-                }
-              },
-              {
-                "id": 3,
-                "title": "Mislukte builds (24 uur)",
-                "type": "stat",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 5,
-                  "w": 8,
-                  "x": 16,
-                  "y": 0
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: FAILURE\" [24h]))",
-                    "queryType": "instant"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "color": {
-                      "mode": "fixed",
-                      "fixedColor": "red"
-                    },
-                    "unit": "short",
-                    "decimals": 0
-                  },
-                  "overrides": []
-                },
-                "options": {
-                  "reduceOptions": {
-                    "calcs": [
-                      "lastNotNull"
-                    ],
-                    "fields": "",
-                    "values": false
-                  },
-                  "colorMode": "background",
-                  "graphMode": "none",
-                  "textMode": "value",
-                  "justifyMode": "center"
-                }
-              },
-              {
-                "id": 4,
-                "title": "Buildgeschiedenis",
-                "type": "timeseries",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 24,
-                  "x": 0,
-                  "y": 5
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: SUCCESS\" [$__auto]))",
-                    "legendFormat": "Geslaagd",
-                    "queryType": "range"
-                  },
-                  {
-                    "refId": "B",
-                    "expr": "sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: FAILURE\" [$__auto]))",
-                    "legendFormat": "Mislukt",
-                    "queryType": "range"
-                  }
-                ],
-                "fieldConfig": {
-                  "defaults": {
-                    "custom": {
-                      "drawStyle": "bars",
-                      "lineWidth": 1,
-                      "fillOpacity": 40
-                    }
-                  },
-                  "overrides": [
-                    {
-                      "matcher": {
-                        "id": "byName",
-                        "options": "Geslaagd"
-                      },
-                      "properties": [
-                        {
-                          "id": "color",
-                          "value": {
-                            "mode": "fixed",
-                            "fixedColor": "green"
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "matcher": {
-                        "id": "byName",
-                        "options": "Mislukt"
-                      },
-                      "properties": [
-                        {
-                          "id": "color",
-                          "value": {
-                            "mode": "fixed",
-                            "fixedColor": "red"
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                },
-                "options": {
-                  "legend": {
-                    "displayMode": "list",
-                    "placement": "bottom"
-                  },
-                  "tooltip": {
-                    "mode": "multi"
-                  }
-                }
-              },
-              {
-                "id": 5,
-                "title": "Jenkins Console Output",
-                "type": "logs",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 12,
-                  "w": 24,
-                  "x": 0,
-                  "y": 13
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "{service_name=\"jenkins\"}",
-                    "queryType": "range"
-                  }
-                ],
-                "options": {
-                  "showTime": true,
-                  "showLabels": true,
-                  "showCommonLabels": false,
-                  "wrapLogMessage": true,
-                  "prettifyLogMessage": false,
-                  "enableLogDetails": true,
-                  "sortOrder": "Descending",
-                  "dedupStrategy": "none"
-                }
-              },
-              {
-                "id": 6,
-                "title": "Mislukte builds - logs",
-                "type": "logs",
-                "datasource": {
-                  "type": "loki",
-                  "uid": "loki"
-                },
-                "gridPos": {
-                  "h": 8,
-                  "w": 24,
-                  "x": 0,
-                  "y": 25
-                },
-                "targets": [
-                  {
-                    "refId": "A",
-                    "expr": "{service_name=\"jenkins\"} |= \"Finished: FAILURE\"",
-                    "queryType": "range"
-                  }
-                ],
-                "options": {
-                  "showTime": true,
-                  "showLabels": true,
-                  "showCommonLabels": false,
-                  "wrapLogMessage": true,
-                  "enableLogDetails": true,
-                  "sortOrder": "Descending",
-                  "dedupStrategy": "none"
-                }
-              }
-            ]
-          }
+          {"uid":"jenkins-build-monitoring","title":"Jenkins Build Monitoring","tags":["jenkins","ci-cd","loki"],"timezone":"browser","schemaVersion":39,"refresh":"30s","time":{"from":"now-30d","to":"now"},"panels":[
+          {"id":2,"title":"Geslaagde builds (30 dagen)","type":"stat","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":5,"w":8,"x":0,"y":0},"fieldConfig":{"defaults":{"color":{"mode":"fixed","fixedColor":"green"},"unit":"short","decimals":0}},"options":{"colorMode":"background","graphMode":"none"},"targets":[{"refId":"A","queryType":"instant","expr":"sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: SUCCESS\" [30d]))"}]},
+          {"id":3,"title":"Mislukte builds (30 dagen)","type":"stat","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":5,"w":8,"x":8,"y":0},"fieldConfig":{"defaults":{"color":{"mode":"fixed","fixedColor":"red"},"unit":"short","decimals":0}},"options":{"colorMode":"background","graphMode":"none"},"targets":[{"refId":"A","queryType":"instant","expr":"sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: FAILURE\" [30d]))"}]},
+          {"id":4,"title":"Buildgeschiedenis","type":"timeseries","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":8,"w":24,"x":0,"y":5},"fieldConfig":{"defaults":{"custom":{"drawStyle":"bars","fillOpacity":40}},"overrides":[{"matcher":{"id":"byName","options":"Geslaagd"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"green"}}]},{"matcher":{"id":"byName","options":"Mislukt"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"red"}}]}]},"targets":[{"refId":"A","legendFormat":"Geslaagd","expr":"sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: SUCCESS\" [$__auto]))"},{"refId":"B","legendFormat":"Mislukt","expr":"sum(count_over_time({service_name=\"jenkins\"} |= \"Finished: FAILURE\" [$__auto]))"}]},
+          {"id":5,"title":"Jenkins Console Output","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":12,"w":24,"x":0,"y":13},"targets":[{"refId":"A","expr":"{service_name=\"jenkins\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"enableLogDetails":true,"sortOrder":"Descending"}},
+          {"id":6,"title":"Mislukte builds - logs","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":8,"w":24,"x":0,"y":25},"targets":[{"refId":"A","expr":"{service_name=\"jenkins\"} |= \"Finished: FAILURE\""}],"options":{"showTime":true,"wrapLogMessage":true,"enableLogDetails":true,"sortOrder":"Descending"}}
+          ]}
       notify: Restart Grafana
 
-    # ==========================================
-    # GRAFANA ALLOY
-    # ==========================================
-
-    - name: Install Grafana Alloy
-      ansible.builtin.apt:
-        name: alloy
-        state: present
-        update_cache: true
-
+    # ---------- Alloy ----------
     - name: Allow Alloy to read system logs
-      ansible.builtin.user:
-        name: alloy
-        groups: adm
-        append: true
+      ansible.builtin.user: { name: alloy, groups: adm, append: true }
       notify: Restart Alloy
 
     - name: Configure Alloy
       ansible.builtin.copy:
         dest: /etc/alloy/config.alloy
-        owner: root
         group: alloy
         mode: '0640'
         content: |
           local.file_match "system_logs" {
             path_targets = [
-              {
-                __path__ = "/var/log/syslog",
-                job = "syslog",
-                host = "monitoringserver",
-              },
-              {
-                __path__ = "/var/log/auth.log",
-                job = "auth",
-                host = "monitoringserver",
-              },
+              { __path__ = "/var/log/syslog",   job = "syslog", host = "monitoringserver" },
+              { __path__ = "/var/log/auth.log", job = "auth",   host = "monitoringserver" },
             ]
           }
 
           loki.source.file "system_logs" {
-            targets = local.file_match.system_logs.targets
+            targets    = local.file_match.system_logs.targets
             forward_to = [loki.write.local.receiver]
           }
 
           loki.write "local" {
-            endpoint {
-              url = "http://localhost:3100/loki/api/v1/push"
-            }
+            endpoint { url = "http://localhost:3100/loki/api/v1/push" }
           }
       notify: Restart Alloy
 
-    # ==========================================
-    # START SERVICES
-    # ==========================================
-
-    - name: Enable and start Blackbox Exporter
+    # ---------- Services ----------
+    - name: Enable and start services
       ansible.builtin.systemd:
-        name: prometheus-blackbox-exporter
+        name: '{{ item }}'
         enabled: true
         state: started
         daemon_reload: true
-
-    - name: Enable and start Prometheus
-      ansible.builtin.systemd:
-        name: prometheus
-        enabled: true
-        state: started
-        daemon_reload: true
-
-    - name: Enable and start Loki
-      ansible.builtin.systemd:
-        name: loki
-        enabled: true
-        state: started
-        daemon_reload: true
-
-    - name: Enable and start Grafana
-      ansible.builtin.systemd:
-        name: grafana-server
-        enabled: true
-        state: started
-
-    - name: Enable and start Alloy
-      ansible.builtin.systemd:
-        name: alloy
-        enabled: true
-        state: started
+      loop: [prometheus-node-exporter, prometheus, loki, grafana-server, alloy]
 
   handlers:
-    - name: Restart Blackbox Exporter
-      ansible.builtin.systemd:
-        name: prometheus-blackbox-exporter
-        enabled: true
-        state: restarted
-        daemon_reload: true
-
     - name: Restart Prometheus
       ansible.builtin.systemd:
-        name: prometheus
-        enabled: true
-        state: restarted
-        daemon_reload: true
-
+        { name: prometheus, state: restarted, daemon_reload: true }
     - name: Restart Loki
       ansible.builtin.systemd:
-        name: loki
-        enabled: true
-        state: restarted
-        daemon_reload: true
-
+        { name: loki, state: restarted, daemon_reload: true }
     - name: Restart Grafana
-      ansible.builtin.systemd:
-        name: grafana-server
-        enabled: true
-        state: restarted
-
+      ansible.builtin.systemd: { name: grafana-server, state: restarted }
     - name: Restart Alloy
-      ansible.builtin.systemd:
-        name: alloy
-        enabled: true
-        state: restarted
+      ansible.builtin.systemd: { name: alloy, state: restarted }
 
 - name: Install and configure Caddy
   ansible.builtin.import_playbook: install-caddy-monitoring.yml
