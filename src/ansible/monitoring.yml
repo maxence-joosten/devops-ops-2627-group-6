@@ -15,6 +15,9 @@
     loki_retention: '720h'
     dl_dir: /var/cache/monitoring-install
     gh: https://github.com
+    grafana_domain: monitoring.kaag-g01a.app
+    # Lokale omgeving = 192.168.56.x, anders Azure. Overschrijfbaar met -e env_label=...
+    env_label: "{{ 'Lokale test' if env_buildserver_ip.startswith('192.168.56.') else 'AZURE' }}"
 
   tasks:
     # ---------- Basis ----------
@@ -219,23 +222,27 @@
         dest: /etc/apt/keyrings/grafana.asc
         mode: '0644'
 
-    - name: Remove old Grafana repository
-      ansible.builtin.lineinfile:
-        path: /etc/apt/sources.list.d/grafana.list
-        regexp: 'signed-by=/etc/apt/keyrings/grafana\.gpg'
-        state: absent
-        create: false
-
+    # copy i.p.v. apt_repository: vergelijkt de inhoud en is daardoor altijd idempotent.
+    # Overschrijft ook een eventueel oud grafana.list (met grafana.gpg).
     - name: Add Grafana APT repository
-      ansible.builtin.apt_repository:
-        repo: 'deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main'
-        filename: grafana
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/grafana.list
+        mode: '0644'
+        content: |
+          deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main
+      register: grafana_repo
+
+    - name: Update apt cache after repository change
+      ansible.builtin.apt:
+        update_cache: true
+      when: grafana_repo is changed
 
     - name: Install Grafana and Alloy
       ansible.builtin.apt:
         name: [grafana, alloy]
         state: present
         update_cache: true
+        cache_valid_time: 3600
 
     - name: Configure Grafana base settings
       ansible.builtin.ini_file:
@@ -250,6 +257,12 @@
             section: security,
             option: admin_password,
             value: '{{ grafana_admin_password }}',
+          }
+        - { section: server, option: domain, value: '{{ grafana_domain }}' }
+        - {
+            section: server,
+            option: root_url,
+            value: 'https://{{ grafana_domain }}/',
           }
         - { section: users, option: allow_sign_up, value: 'false' }
         - { section: analytics, option: reporting_enabled, value: 'false' }
@@ -359,6 +372,192 @@
           ]}
       notify: Restart Grafana
 
+    # ---------- Alerting (Discord) ----------
+    # Vereist in grafana_admin_vault.txt: grafana_discord_webhook
+    - name: Create Grafana alerting provisioning directory
+      ansible.builtin.file:
+        path: /etc/grafana/provisioning/alerting
+        state: directory
+        group: grafana
+        mode: '0755'
+
+    # LET OP: {% raw %} en {% endraw %} staan bewust inline op dezelfde regel als de tekst.
+    # Ansible gebruikt trim_blocks (newline na een tag verdwijnt) maar niet lstrip_blocks
+    # (inspringing voor een tag blijft staan). Een tag op een eigen regel breekt daardoor
+    # de YAML-inspringing. De lege regel na {% endraw %} is nodig omdat de newline direct
+    # na die tag wordt weggehaald.
+    - name: Configure Discord contact point and notification policy
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/alerting/contact-points.yml
+        group: grafana
+        mode: '0640'
+        content: |
+          apiVersion: 1
+          contactPoints:
+            - orgId: 1
+              name: Discord
+              receivers:
+                - uid: discord
+                  type: discord
+                  settings:
+                    url: '{{ grafana_discord_webhook }}'
+                    message: |
+                      {% raw %}{{ range .Alerts -}}
+                      {{ if eq .Status "firing" }}🔴 **ALERT ACTIEF**{{ else }}✅ **ALERT OPGELOST**{{ end }}
+
+                      {{ if eq .Labels.severity "critical" }}🚨{{ else }}⚠️{{ end }} **{{ .Labels.alertname }}**
+                       **Ernst:** {{ .Labels.severity }}
+                       **Server:** {{ if .Labels.host }}{{ .Labels.host }}{{ else }}Onbekend{{ end }}
+                       **IP-adres:** {{ if .Labels.instance }}{{ .Labels.instance }}{{ else }}Onbekend{{ end }}
+
+                       **Beschrijving:** {{ if .Annotations.description }}{{ .Annotations.description }}{{ else }}{{ .Annotations.summary }}{{ end }}
+
+                      {{ if .GeneratorURL }}🔗 [Bekijk alert in Grafana]({{ .GeneratorURL }}){{ end }}
+                      {{ end }}{% endraw %}
+
+          policies:
+            - orgId: 1
+              receiver: Discord
+              group_by: [alertname, host]
+              group_wait: 30s
+              group_interval: 5m
+              repeat_interval: 4h
+              routes:
+                - receiver: Discord
+                  object_matchers:
+                    - ['severity', '=', 'critical']
+                  repeat_interval: 1h
+      no_log: true
+      notify: Restart Grafana
+
+    - name: Configure Grafana alert rules
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/alerting/rules.yml
+        group: grafana
+        mode: '0640'
+        content: |
+          apiVersion: 1
+          groups:
+            - orgId: 1
+              name: Server alerts
+              folder: Alerts
+              interval: 1m
+              rules:
+          {% for r in alert_rules %}
+                - uid: {{ r.uid }}
+                  title: '[{{ env_label }}] {{ r.title }}'
+                  condition: C
+                  for: {{ r.pending }}
+                  noDataState: NoData
+                  execErrState: Error
+                  labels: { severity: {{ r.severity }} }
+                  annotations: { summary: {{ r.summary | to_json }} }
+                  data:
+                    - refId: A
+                      relativeTimeRange: { from: 600, to: 0 }
+                      datasourceUid: prometheus
+                      model: { refId: A, expr: {{ r.expr | to_json }}, instant: true, range: false }
+                    - refId: B
+                      datasourceUid: __expr__
+                      model: { refId: B, type: reduce, expression: A, reducer: last }
+                    - refId: C
+                      datasourceUid: __expr__
+                      model: { refId: C, type: threshold, expression: B, conditions: [{ evaluator: { type: {{ r.op }}, params: [{{ r.threshold }}] } }] }
+          {% endfor %}
+      vars:
+        alert_rules:
+          - {
+              uid: node-down,
+              title: Node Exporter Down,
+              severity: critical,
+              pending: 5m,
+              op: lt,
+              threshold: 1,
+              expr: 'up{job="node"}',
+              summary: 'Een server wordt niet meer gemonitored (node exporter unavailable)',
+            }
+          - {
+              uid: mariadb-exporter-down,
+              title: MariaDB Exporter Down,
+              severity: critical,
+              pending: 5m,
+              op: lt,
+              threshold: 1,
+              expr: 'up{job="mariadb"}',
+              summary: 'De MariaDB exporter is niet bereikbaar',
+            }
+          - {
+              uid: monitoring-service-down,
+              title: Monitoring Service Down,
+              severity: critical,
+              pending: 5m,
+              op: lt,
+              threshold: 1,
+              expr: 'up{job=~"prometheus|loki|grafana"}',
+              summary: 'Een monitoringcomponent (Prometheus, Loki of Grafana) is niet bereikbaar',
+            }
+          - {
+              uid: ram-warning,
+              title: RAM Warning,
+              severity: warning,
+              pending: 10m,
+              op: gt,
+              threshold: 80,
+              expr: '100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)',
+              summary: 'RAM gebruik hoger dan 80%',
+            }
+          - {
+              uid: ram-critical,
+              title: RAM Critical,
+              severity: critical,
+              pending: 5m,
+              op: gt,
+              threshold: 90,
+              expr: '100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)',
+              summary: 'RAM gebruik hoger dan 90%',
+            }
+          - {
+              uid: cpu-warning,
+              title: CPU Warning,
+              severity: warning,
+              pending: 10m,
+              op: gt,
+              threshold: 90,
+              expr: '100 * (1 - avg by (host, instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))',
+              summary: 'CPU gebruik hoger dan 90%',
+            }
+          - {
+              uid: cpu-critical,
+              title: CPU Critical,
+              severity: critical,
+              pending: 15m,
+              op: gt,
+              threshold: 95,
+              expr: '100 * (1 - avg by (host, instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))',
+              summary: 'CPU gebruik hoger dan 95%',
+            }
+          - {
+              uid: disk-warning,
+              title: Disk Warning,
+              severity: warning,
+              pending: 5m,
+              op: gt,
+              threshold: 85,
+              expr: '100 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"} * 100',
+              summary: 'Schijfgebruik hoger dan 85%',
+            }
+          - {
+              uid: disk-critical,
+              title: Disk Critical,
+              severity: critical,
+              pending: 2m,
+              op: gt,
+              threshold: 95,
+              expr: '100 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"} * 100',
+              summary: 'Schijfgebruik hoger dan 95%',
+            }
+      notify: Restart Grafana
+
     # ---------- Alloy ----------
     - name: Allow Alloy to read system logs
       ansible.builtin.user: { name: alloy, groups: adm, append: true }
@@ -400,11 +599,14 @@
     - name: Restart Prometheus
       ansible.builtin.systemd:
         { name: prometheus, state: restarted, daemon_reload: true }
+
     - name: Restart Loki
       ansible.builtin.systemd:
         { name: loki, state: restarted, daemon_reload: true }
+
     - name: Restart Grafana
       ansible.builtin.systemd: { name: grafana-server, state: restarted }
+
     - name: Restart Alloy
       ansible.builtin.systemd: { name: alloy, state: restarted }
 
