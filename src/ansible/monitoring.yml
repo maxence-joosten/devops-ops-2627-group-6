@@ -16,8 +16,6 @@
     dl_dir: /var/cache/monitoring-install
     gh: https://github.com
     grafana_domain: monitoring.kaag-g01a.app
-    # Lokale omgeving = 192.168.56.x, anders Azure. Overschrijfbaar met -e env_label=...
-    env_label: "{{ 'Lokale test' if env_buildserver_ip.startswith('192.168.56.') else 'AZURE' }}"
 
   tasks:
     # ---------- Basis ----------
@@ -374,6 +372,9 @@
 
     # ---------- Alerting (Discord) ----------
     # Vereist in grafana_admin_vault.txt: grafana_discord_webhook
+    # is_local komt uit inventory.ini. Lokaal (true) wijst de webhook naar een dode URL
+    # (poort 9 = discard), zodat er nooit iets bij Discord aankomt. Op Azure (false) wordt
+    # de echte webhook gebruikt.
     - name: Create Grafana alerting provisioning directory
       ansible.builtin.file:
         path: /etc/grafana/provisioning/alerting
@@ -400,7 +401,7 @@
                 - uid: discord
                   type: discord
                   settings:
-                    url: '{{ grafana_discord_webhook }}'
+                    url: '{{ "http://127.0.0.1:9/" if is_local | bool else grafana_discord_webhook }}'
                     message: |
                       {% raw %}{{ range .Alerts -}}
                       {{ if eq .Status "firing" }}🔴 **ALERT ACTIEF**{{ else }}✅ **ALERT OPGELOST**{{ end }}
@@ -445,7 +446,7 @@
               rules:
           {% for r in alert_rules %}
                 - uid: {{ r.uid }}
-                  title: '[{{ env_label }}] {{ r.title }}'
+                  title: '{{ r.title }}'
                   condition: C
                   for: {{ r.pending }}
                   noDataState: NoData
