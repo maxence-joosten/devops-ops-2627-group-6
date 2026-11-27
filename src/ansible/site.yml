@@ -3,6 +3,37 @@
   hosts: buildservers
   become: true
 
+  vars:
+    # Liefst in Ansible Vault zetten (vault_jenkins_admin_password); 'DevOps' is enkel de fallback
+    jenkins_admin_user: admin
+    jenkins_admin_password: "{{ lookup('file', 'jenkins_admin_password.txt') | trim }}"
+    # Per omgeving in inventory.ini te zetten (env_jenkins_url), anders http://<ip>:8080/
+    jenkins_url: "{{ env_jenkins_url | default('http://' + ansible_host + ':8080/') }}"
+    # Alle plugins (dependencies worden automatisch mee geïnstalleerd)
+    jenkins_plugins:
+      # Configuratie & job zelf
+      - configuration-as-code
+      - job-dsl
+      # Pipeline
+      - workflow-aggregator
+      - pipeline-stage-view
+      - pipeline-graph-view
+      - git
+      # Credentials (SSH-sleutel + Discord secret text)
+      - credentials
+      - ssh-credentials
+      - plain-credentials
+      - credentials-binding
+      # Webhook vanuit GitHub
+      - generic-webhook-trigger
+      # Handige extra's uit 'Install suggested plugins'
+      - timestamper
+      - ws-cleanup
+      - build-timeout
+      - cloudbees-folder
+      - antisamy-markup-formatter
+      - mailer
+
   tasks:
     - name: Update apt cache
       apt:
@@ -29,7 +60,7 @@
     - name: Install script that restarts Jenkins after a JDK upgrade
       copy:
         dest: /usr/local/sbin/jenkins-restart-after-jdk-upgrade.sh
-        mode: '0755'
+        mode: "0755"
         content: |
           #!/bin/bash
           # Beheerd door Ansible (site.yml) - niet manueel aanpassen
@@ -53,7 +84,7 @@
     - name: Install systemd service for the JDK restart check
       copy:
         dest: /etc/systemd/system/jenkins-restart-after-jdk-upgrade.service
-        mode: '0644'
+        mode: "0644"
         content: |
           [Unit]
           Description=Restart Jenkins when its JDK was upgraded and no build is running
@@ -65,7 +96,7 @@
     - name: Install systemd timer for the JDK restart check (every 10 minutes)
       copy:
         dest: /etc/systemd/system/jenkins-restart-after-jdk-upgrade.timer
-        mode: '0644'
+        mode: "0644"
         content: |
           [Unit]
           Description=Check every 10 minutes whether Jenkins needs a restart after a JDK upgrade
@@ -88,11 +119,11 @@
       get_url:
         url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
         dest: /usr/share/keyrings/jenkins-keyring.asc
-        mode: '0644'
+        mode: "0644"
 
     - name: Add Jenkins repository
       apt_repository:
-        repo: 'deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/'
+        repo: "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/"
         state: present
         filename: jenkins
 
@@ -106,7 +137,7 @@
       get_url:
         url: https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb
         dest: /tmp/packages-microsoft-prod.deb
-        mode: '0644'
+        mode: "0644"
 
     - name: Install Microsoft package repository
       apt:
@@ -156,7 +187,7 @@
         state: directory
         owner: jenkins
         group: jenkins
-        mode: '0700'
+        mode: "0700"
 
     - name: Copy encrypted SSH private key for Jenkins (Dev repo)
       copy:
@@ -164,7 +195,7 @@
         dest: /var/lib/jenkins/.ssh/id_ed25519
         owner: jenkins
         group: jenkins
-        mode: '0600'
+        mode: "0600"
 
     - name: Copy encrypted Ops-repo SSH private key for Jenkins
       copy:
@@ -172,7 +203,7 @@
         dest: /var/lib/jenkins/.ssh/id_ed25519_ops
         owner: jenkins
         group: jenkins
-        mode: '0600'
+        mode: "0600"
 
     - name: Copy encrypted Appserver SSH private key for Jenkins deployment
       copy:
@@ -180,7 +211,7 @@
         dest: /var/lib/jenkins/.ssh/id_ed25519_app
         owner: jenkins
         group: jenkins
-        mode: '0600'
+        mode: "0600"
 
     - name: Add GitHub to known_hosts
       known_hosts:
@@ -194,14 +225,14 @@
         path: /var/lib/jenkins/.ssh/known_hosts
         owner: jenkins
         group: jenkins
-        mode: '0644'
+        mode: "0644"
 
     - name: Create Jenkins SSH config for multiple repositories and appserver
       copy:
         dest: /var/lib/jenkins/.ssh/config
         owner: jenkins
         group: jenkins
-        mode: '0600'
+        mode: "0600"
         content: |
           Host github.com-ops
               HostName github.com
@@ -222,16 +253,19 @@
     - name: Configure target Git branch for this environment
       copy:
         dest: /var/lib/jenkins/dev_branch.txt
-        content: '{{ env_dev_branch }}'
+        content: "{{ env_dev_branch }}"
         owner: jenkins
         group: jenkins
-        mode: '0644'
+        mode: "0644"
 
+    # ---------------------------------------------------------------------------------
+    # Plugins: één lijst (jenkins_plugins bovenaan), automatisch geïnstalleerd
+    # ---------------------------------------------------------------------------------
     - name: Download Jenkins Plugin Installation Manager Tool
       get_url:
         url: https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/2.13.0/jenkins-plugin-manager-2.13.0.jar
         dest: /opt/jenkins-plugin-manager.jar
-        mode: '0644'
+        mode: "0644"
 
     - name: Ensure Jenkins plugins directory exists
       file:
@@ -239,26 +273,33 @@
         state: directory
         owner: jenkins
         group: jenkins
-        mode: '0755'
+        mode: "0755"
 
-    - name: Install Generic Webhook Trigger plugin + dependencies
+    - name: Write Jenkins plugin list
+      copy:
+        dest: /var/lib/jenkins/plugins.txt
+        owner: jenkins
+        group: jenkins
+        mode: "0644"
+        content: |
+          {% for plugin in jenkins_plugins %}
+          {{ plugin }}
+          {% endfor %}
+      register: jenkins_plugins_txt
+
+    - name: Check whether the JCasC plugin is installed
+      stat:
+        path: /var/lib/jenkins/plugins/configuration-as-code.jpi
+      register: casc_plugin
+
+    # Draait enkel als de lijst gewijzigd is of de plugins er nog niet staan
+    - name: Install Jenkins plugins + dependencies
       command: >
         java -jar /opt/jenkins-plugin-manager.jar
         --war /usr/share/java/jenkins.war
         --plugin-download-directory /var/lib/jenkins/plugins
-        --plugins generic-webhook-trigger
-      args:
-        creates: /var/lib/jenkins/plugins/generic-webhook-trigger.jpi
-      notify: Restart Jenkins
-
-    - name: Install Pipeline Stage View plugin + dependencies
-      command: >
-        java -jar /opt/jenkins-plugin-manager.jar
-        --war /usr/share/java/jenkins.war
-        --plugin-download-directory /var/lib/jenkins/plugins
-        --plugins pipeline-stage-view
-      args:
-        creates: /var/lib/jenkins/plugins/pipeline-stage-view.jpi
+        --plugin-file /var/lib/jenkins/plugins.txt
+      when: jenkins_plugins_txt.changed or not casc_plugin.stat.exists
       notify: Restart Jenkins
 
     - name: Make sure that jenkins-user stays owner of the plugins directory
@@ -268,11 +309,77 @@
         group: jenkins
         recurse: true
 
+    # ---------------------------------------------------------------------------------
+    # Jenkins Configuration as Code: admin-account, rechten, URL en de pipeline-job
+    # ---------------------------------------------------------------------------------
+    - name: Write Jenkins Configuration as Code (casc.yaml)
+      copy:
+        dest: /var/lib/jenkins/casc.yaml
+        owner: jenkins
+        group: jenkins
+        mode: "0600" # bevat het admin-wachtwoord
+        content: |
+          # Beheerd door Ansible (site.yml) - wijzigingen via de webinterface worden
+          # bij de volgende herstart overschreven
+          jenkins:
+            systemMessage: "Buildserver - geconfigureerd via Ansible + JCasC"
+            numExecutors: 2
+            securityRealm:
+              local:
+                allowsSignup: false
+                users:
+                  - id: "{{ jenkins_admin_user }}"
+                    password: "{{ jenkins_admin_password }}"
+            authorizationStrategy:
+              loggedInUsersCanDoAnything:
+                allowAnonymousRead: false
+
+          unclassified:
+            location:
+              url: "{{ jenkins_url }}"
+
+          jobs:
+            - script: |
+                pipelineJob('RISE-CI-CD') {
+                  definition {
+                    cpsScm {
+                      scm {
+                        git {
+                          remote {
+                            url('git@github.com-ops:HOGENT-RISE/devops-ops-2627-group-6.git')
+                          }
+                          branch('*/main')
+                        }
+                      }
+                      scriptPath('Jenkinsfile')
+                      lightweight(true)
+                    }
+                  }
+                }
+      notify: Restart Jenkins
+
+    - name: Ensure systemd override directory for Jenkins exists
+      file:
+        path: /etc/systemd/system/jenkins.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Disable setup wizard and point Jenkins to casc.yaml
+      copy:
+        dest: /etc/systemd/system/jenkins.service.d/override.conf
+        mode: "0644"
+        content: |
+          [Service]
+          Environment="JAVA_OPTS=-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false"
+          Environment="CASC_JENKINS_CONFIG=/var/lib/jenkins/casc.yaml"
+      notify: Restart Jenkins
+
   handlers:
     - name: Restart Jenkins
       systemd:
         name: jenkins
         state: restarted
+        daemon_reload: true
 
 - import_playbook: node-exporter.yml
 
