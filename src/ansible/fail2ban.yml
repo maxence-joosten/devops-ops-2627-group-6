@@ -1,0 +1,132 @@
+# fail2ban.yml
+---
+- name: Installeer en configureer Fail2Ban voor test en acceptatie
+  hosts: all
+  become: true
+
+  vars:
+    fail2ban_bantime: "{{ '5m' if not (caddy_https_enabled | default(true) | bool) else '1h' }}"
+    fail2ban_findtime: "10m"
+    fail2ban_maxretry: "5"
+    fail2ban_banaction: "ufw"
+    fail2ban_ignoreip:
+      - "127.0.0.1/8"
+      - "::1"
+      - "192.168.56.0/24"
+      - "100.64.0.0/10"
+    caddy_has_reverse_proxy: >-
+      {{
+        'appservers' in group_names or
+        'buildservers' in group_names or
+        'monitoringservers' in group_names
+      }}
+    is_buildserver: "{{ 'buildservers' in group_names }}"
+
+  tasks:
+    - name: Installeer fail2ban
+      ansible.builtin.apt:
+        name: fail2ban
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 300
+        dpkg_options: "force-confdef,force-confold"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+        NEEDRESTART_MODE: a
+
+    - name: Sta fail2ban toe om Caddy-logs te lezen
+      ansible.builtin.user:
+        name: fail2ban
+        groups:
+          - caddy
+          - adm
+        append: true
+      when: caddy_has_reverse_proxy | bool
+      notify: Herstart Fail2Ban
+
+    - name: Plaats Fail2Ban-filter voor Caddy (Cloudflare Cf-Connecting-Ip + lokale remote_ip)
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/filter.d/caddy-auth-abuse.local
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Definition]
+          failregex = ^.*(?:"Cf-Connecting-Ip"\s*:\s*\[\s*"<HOST>"\s*\]|(?:(?!"Cf-Connecting-Ip").)*"remote_ip"\s*:\s*"<HOST>").*"uri"\s*:\s*"[^"]*(?:\.env|\.git|phpinfo|php-info|phpversion|_profiler|_environment|wp-login|phpmyadmin|xmlrpc\.php)[^"]*".*"status"\s*:\s*(400|401|403|404|405)\b.*$
+          ignoreregex =
+      when: caddy_has_reverse_proxy | bool
+      notify: Herstart Fail2Ban
+
+    - name: Plaats Fail2Ban-filter voor Jenkins-inlogpogingen
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/filter.d/jenkins-auth.local
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Definition]
+          failregex = ^.*Failed login attempt for user .* from <HOST>\b.*$
+                      ^.*Authentication failed for .*\[<HOST>\].*$
+          ignoreregex =
+      when: is_buildserver | bool
+      notify: Herstart Fail2Ban
+
+    - name: Plaats lokale Fail2Ban-configuratie (jail.local)
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.local
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [DEFAULT]
+          bantime = {{ fail2ban_bantime }}
+          findtime = {{ fail2ban_findtime }}
+          maxretry = {{ fail2ban_maxretry }}
+          banaction = {{ fail2ban_banaction }}
+          backend = systemd
+          ignoreip = {{ fail2ban_ignoreip | join(' ') }}
+
+          [sshd]
+          enabled = true
+          port = ssh
+          logpath = %(sshd_log)s
+          {% if caddy_has_reverse_proxy | bool %}
+
+          [caddy-auth-abuse]
+          enabled = true
+          backend = auto
+          port = http,https
+          filter = caddy-auth-abuse
+          logpath = /var/log/caddy/access.log
+          maxretry = 10
+          findtime = 5m
+          bantime = {{ fail2ban_bantime }}
+          {% endif %}
+          {% if is_buildserver | bool %}
+
+          [jenkins-auth]
+          enabled = true
+          backend = systemd
+          port = http,https,{{ jenkins_webhook_port | default('8080') }}
+          filter = jenkins-auth
+          maxretry = 5
+          findtime = 10m
+          bantime = {{ fail2ban_bantime }}
+          {% endif %}
+      notify: Herstart Fail2Ban
+
+    - name: Zorg dat Fail2Ban actief is en mee opstart
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Pas configuratiewijzigingen direct toe
+      ansible.builtin.meta: flush_handlers
+
+  handlers:
+    - name: Herstart Fail2Ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted

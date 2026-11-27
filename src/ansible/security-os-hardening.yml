@@ -68,3 +68,6 @@
 
 - name: Firewall UFW configureren
   ansible.builtin.import_playbook: firewall.yml
+
+- name: Fail2ban configuration
+  ansible.builtin.import_playbook: fail2ban.yml
