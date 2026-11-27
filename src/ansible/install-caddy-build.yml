@@ -120,12 +120,22 @@
         mode: "0644"
         content: |
           # Poort {{ jenkins_webhook_port }}: blijft bereikbaar voor de GitHub-webhook van de devs
-          # (die webhook-URL gebruikt het IP-adres + poort {{ jenkins_webhook_port }}).
           :{{ jenkins_webhook_port }} {
             handle /generic-webhook-trigger/* {
               reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }}
             }
             handle {
+          {% if caddy_https_enabled | bool %}
+              redir https://{{ build_domain }}{uri}
+          {% else %}
+              reverse_proxy {{ jenkins_internal_host }}:{{ jenkins_internal_port }} {
+                header_up Host {host}
+                header_up X-Real-IP {remote_host}
+              }
+          {% endif %}
+            }
+          }
+
           {% if caddy_https_enabled | bool %}
           {{ build_domain }} {
             encode gzip
