@@ -13,6 +13,8 @@ Thumbs.db
 vault.yml
 src/ansible/vault_pass.txt
 src/ansible/db_password.txt
+src/ansible/onedrive_token.json
+src/ansible/jenkins_admin_password.txt
 
 
 dotnet-install.sh
