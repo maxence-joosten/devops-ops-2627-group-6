@@ -26,6 +26,8 @@
       - credentials-binding
       # Webhook vanuit GitHub
       - generic-webhook-trigger
+      # Monitoring: logs doorsturen naar de monitoringserver (Loki via OTLP)
+      - opentelemetry
       # Handige extra's uit 'Install suggested plugins'
       - timestamper
       - ws-cleanup
@@ -60,7 +62,7 @@
     - name: Install script that restarts Jenkins after a JDK upgrade
       copy:
         dest: /usr/local/sbin/jenkins-restart-after-jdk-upgrade.sh
-        mode: "0755"
+        mode: '0755'
         content: |
           #!/bin/bash
           # Beheerd door Ansible (site.yml) - niet manueel aanpassen
@@ -84,7 +86,7 @@
     - name: Install systemd service for the JDK restart check
       copy:
         dest: /etc/systemd/system/jenkins-restart-after-jdk-upgrade.service
-        mode: "0644"
+        mode: '0644'
         content: |
           [Unit]
           Description=Restart Jenkins when its JDK was upgraded and no build is running
@@ -96,7 +98,7 @@
     - name: Install systemd timer for the JDK restart check (every 10 minutes)
       copy:
         dest: /etc/systemd/system/jenkins-restart-after-jdk-upgrade.timer
-        mode: "0644"
+        mode: '0644'
         content: |
           [Unit]
           Description=Check every 10 minutes whether Jenkins needs a restart after a JDK upgrade
@@ -119,11 +121,11 @@
       get_url:
         url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
         dest: /usr/share/keyrings/jenkins-keyring.asc
-        mode: "0644"
+        mode: '0644'
 
     - name: Add Jenkins repository
       apt_repository:
-        repo: "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/"
+        repo: 'deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/'
         state: present
         filename: jenkins
 
@@ -137,7 +139,7 @@
       get_url:
         url: https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb
         dest: /tmp/packages-microsoft-prod.deb
-        mode: "0644"
+        mode: '0644'
 
     - name: Install Microsoft package repository
       apt:
@@ -187,7 +189,7 @@
         state: directory
         owner: jenkins
         group: jenkins
-        mode: "0700"
+        mode: '0700'
 
     - name: Copy encrypted SSH private key for Jenkins (Dev repo)
       copy:
@@ -195,7 +197,7 @@
         dest: /var/lib/jenkins/.ssh/id_ed25519
         owner: jenkins
         group: jenkins
-        mode: "0600"
+        mode: '0600'
 
     - name: Copy encrypted Ops-repo SSH private key for Jenkins
       copy:
@@ -203,7 +205,7 @@
         dest: /var/lib/jenkins/.ssh/id_ed25519_ops
         owner: jenkins
         group: jenkins
-        mode: "0600"
+        mode: '0600'
 
     - name: Copy encrypted Appserver SSH private key for Jenkins deployment
       copy:
@@ -211,7 +213,7 @@
         dest: /var/lib/jenkins/.ssh/id_ed25519_app
         owner: jenkins
         group: jenkins
-        mode: "0600"
+        mode: '0600'
 
     - name: Add GitHub to known_hosts
       known_hosts:
@@ -225,14 +227,14 @@
         path: /var/lib/jenkins/.ssh/known_hosts
         owner: jenkins
         group: jenkins
-        mode: "0644"
+        mode: '0644'
 
     - name: Create Jenkins SSH config for multiple repositories and appserver
       copy:
         dest: /var/lib/jenkins/.ssh/config
         owner: jenkins
         group: jenkins
-        mode: "0600"
+        mode: '0600'
         content: |
           Host github.com-ops
               HostName github.com
@@ -253,10 +255,10 @@
     - name: Configure target Git branch for this environment
       copy:
         dest: /var/lib/jenkins/dev_branch.txt
-        content: "{{ env_dev_branch }}"
+        content: '{{ env_dev_branch }}'
         owner: jenkins
         group: jenkins
-        mode: "0644"
+        mode: '0644'
 
     # ---------------------------------------------------------------------------------
     # Plugins: één lijst (jenkins_plugins bovenaan), automatisch geïnstalleerd
@@ -265,7 +267,7 @@
       get_url:
         url: https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/2.13.0/jenkins-plugin-manager-2.13.0.jar
         dest: /opt/jenkins-plugin-manager.jar
-        mode: "0644"
+        mode: '0644'
 
     - name: Ensure Jenkins plugins directory exists
       file:
@@ -273,14 +275,14 @@
         state: directory
         owner: jenkins
         group: jenkins
-        mode: "0755"
+        mode: '0755'
 
     - name: Write Jenkins plugin list
       copy:
         dest: /var/lib/jenkins/plugins.txt
         owner: jenkins
         group: jenkins
-        mode: "0644"
+        mode: '0644'
         content: |
           {% for plugin in jenkins_plugins %}
           {{ plugin }}
@@ -310,14 +312,14 @@
         recurse: true
 
     # ---------------------------------------------------------------------------------
-    # Jenkins Configuration as Code: admin-account, rechten, URL en de pipeline-job
+    # Jenkins Configuration as Code: admin-account, rechten, URL, OpenTelemetry en de pipeline-job
     # ---------------------------------------------------------------------------------
     - name: Write Jenkins Configuration as Code (casc.yaml)
       copy:
         dest: /var/lib/jenkins/casc.yaml
         owner: jenkins
         group: jenkins
-        mode: "0600" # bevat het admin-wachtwoord
+        mode: '0600' # bevat het admin-wachtwoord
         content: |
           # Beheerd door Ansible (site.yml) - wijzigingen via de webinterface worden
           # bij de volgende herstart overschreven
@@ -337,6 +339,15 @@
           unclassified:
             location:
               url: "{{ jenkins_url }}"
+            openTelemetry:
+              endpoint: "http://{{ env_monitoring_ip }}:3100/otlp"
+              authentication: "noAuthentication"
+              configurationProperties: |
+                otel.exporter.otlp.protocol=http/protobuf
+                otel.logs.exporter=otlp
+                otel.logs.mirror_to_disk=true
+                otel.metrics.exporter=none
+                otel.traces.exporter=none
 
           jobs:
             - script: |
@@ -362,12 +373,12 @@
       file:
         path: /etc/systemd/system/jenkins.service.d
         state: directory
-        mode: "0755"
+        mode: '0755'
 
     - name: Disable setup wizard and point Jenkins to casc.yaml
       copy:
         dest: /etc/systemd/system/jenkins.service.d/override.conf
-        mode: "0644"
+        mode: '0644'
         content: |
           [Service]
           Environment="JAVA_OPTS=-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false"
