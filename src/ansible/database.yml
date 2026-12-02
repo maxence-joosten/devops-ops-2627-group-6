@@ -30,13 +30,21 @@
       ansible.builtin.file:
         path: /etc/systemd/system/mariadb.service.d
         state: directory
+<<<<<<< HEAD
         mode: '0755'
+=======
+        mode: "0755"
+>>>>>>> a310593 (fix(ansible): fix OneDrive backup)
       tags: restart
 
     - name: Restart MariaDB automatically after a crash
       ansible.builtin.copy:
         dest: /etc/systemd/system/mariadb.service.d/restart.conf
+<<<<<<< HEAD
         mode: '0644'
+=======
+        mode: "0644"
+>>>>>>> a310593 (fix(ansible): fix OneDrive backup)
         content: |
           [Service]
           Restart=always
@@ -66,14 +74,13 @@
         login_unix_socket: /var/run/mysqld/mysqld.sock
 
     # ---------- BACKUP (lokaal) ----------
-    - name: Install cron, gzip, rsync, openssh-client and rclone
+    - name: Install cron, gzip, rsync, openssh-client
       ansible.builtin.apt:
         name:
           - cron
           - gzip
           - rsync
           - openssh-client
-          - rclone
         state: present
 
     - name: Create backup directory
@@ -92,6 +99,11 @@
         group: root
         mode: "0700"
 
+    - name: Install latest rclone
+      ansible.builtin.shell: curl -fsSL https://rclone.org/install.sh | bash
+      args:
+        creates: /usr/bin/rclone
+
     - name: Configure rclone OneDrive remote
       ansible.builtin.copy:
         dest: /root/.config/rclone/rclone.conf
@@ -101,7 +113,8 @@
         content: |
           [onedrive]
           type = onedrive
-          token = {{ lookup('file', 'onedrive_token.json') | trim }}
+          token = {{ lookup('file', 'onedrive_token.json') | from_json | to_json }}
+          drive_id = 7db96ffb5dd9102f
           drive_type = personal
 
     # ---------- BACKUP (offsite naar monitoringserver) ----------
@@ -155,9 +168,9 @@
           find "$BACKUP_DIR" -name 'kaagent_*.sql.gz' -mtime +$RETENTION_DAYS -delete
           logger -t mariadb-backup "Lokale backup OK: $FILE"
 
-          # 2. Kopie naar de monitoringserver (alle lokale backups, mist er een dan wordt die aangevuld)
-          # Testomgeving: host key niet onthouden, want na een 'vagrant destroy' + 'up' van de
-          # monitoringserver krijgt die een nieuwe host key. In de cloud blijft de controle aan.
+          FAILED=0
+
+          # 2. Kopie naar de monitoringserver
           if rsync -a \
               -e "ssh -i $SSH_KEY -o BatchMode=yes -o ConnectTimeout=15 {{ '-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR' if 'test' in group_names else '-o StrictHostKeyChecking=accept-new' }}" \
               "$BACKUP_DIR"/kaagent_*.sql.gz \
@@ -165,7 +178,7 @@
             logger -t mariadb-backup "Offsite kopie OK naar $REMOTE_HOST"
           else
             logger -t mariadb-backup -p user.err "Offsite kopie naar $REMOTE_HOST MISLUKT"
-            exit 1
+            FAILED=1
           fi
 
           # 3. Kopie naar OneDrive
@@ -174,8 +187,10 @@
             rclone delete "onedrive:db-backups/{{ inventory_hostname }}/" --min-age 30d
           else
             logger -t mariadb-backup -p user.err "OneDrive upload MISLUKT"
-            exit 1
+            FAILED=1
           fi
+
+          exit $FAILED
 
     - name: Schedule nightly backup at 02:00
       ansible.builtin.cron:
