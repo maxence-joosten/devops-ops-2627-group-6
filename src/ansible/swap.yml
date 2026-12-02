@@ -1,0 +1,57 @@
+---
+- name: Configure swap
+  hosts: appservers:databankservers
+  become: true
+
+  vars:
+    swap_file: /swapfile
+    swap_size_mb: 2048
+    swap_swappiness: '10'
+
+  tasks:
+    - name: Create swapfile
+      command: "fallocate -l {{ swap_size_mb }}M {{ swap_file }}"
+      args:
+        creates: "{{ swap_file }}"
+
+    - name: Set swapfile permissions
+      file:
+        path: "{{ swap_file }}"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Check if swapfile is formatted
+      command: "blkid -o value -s TYPE {{ swap_file }}"
+      register: swap_type
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Format swapfile
+      command: "mkswap {{ swap_file }}"
+      when: swap_type.stdout != "swap"
+
+    - name: Check active swap
+      command: swapon --show=NAME --noheadings
+      register: swap_active
+      changed_when: false
+      check_mode: false
+
+    - name: Enable swapfile
+      command: "swapon {{ swap_file }}"
+      when: swap_file not in swap_active.stdout_lines
+
+    - name: Add swapfile to fstab
+      lineinfile:
+        path: /etc/fstab
+        line: "{{ swap_file }} none swap sw 0 0"
+        state: present
+
+    - name: Set vm.swappiness
+      sysctl:
+        name: vm.swappiness
+        value: "{{ swap_swappiness }}"
+        sysctl_file: /etc/sysctl.d/99-swap.conf
+        state: present
+        reload: true
