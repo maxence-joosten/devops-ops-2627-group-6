@@ -30,21 +30,13 @@
       ansible.builtin.file:
         path: /etc/systemd/system/mariadb.service.d
         state: directory
-<<<<<<< HEAD
         mode: '0755'
-=======
-        mode: "0755"
->>>>>>> a310593 (fix(ansible): fix OneDrive backup)
       tags: restart
 
     - name: Restart MariaDB automatically after a crash
       ansible.builtin.copy:
         dest: /etc/systemd/system/mariadb.service.d/restart.conf
-<<<<<<< HEAD
         mode: '0644'
-=======
-        mode: "0644"
->>>>>>> a310593 (fix(ansible): fix OneDrive backup)
         content: |
           [Service]
           Restart=always
@@ -74,13 +66,14 @@
         login_unix_socket: /var/run/mysqld/mysqld.sock
 
     # ---------- BACKUP (lokaal) ----------
-    - name: Install cron, gzip, rsync, openssh-client
+    - name: Install cron, gzip, rsync, openssh-client and unzip
       ansible.builtin.apt:
         name:
           - cron
           - gzip
           - rsync
           - openssh-client
+          - unzip
         state: present
 
     - name: Create backup directory
@@ -98,6 +91,11 @@
         owner: root
         group: root
         mode: "0700"
+
+    - name: Remove old rclone from apt
+      ansible.builtin.apt:
+        name: rclone
+        state: absent
 
     - name: Install latest rclone
       ansible.builtin.shell: curl -fsSL https://rclone.org/install.sh | bash
