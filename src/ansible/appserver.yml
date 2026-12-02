@@ -86,7 +86,9 @@
           Environment=DOTNET_NOLOGO=true
           Environment="ConnectionStrings__DatabaseConnection=Server={{ env_dbserver_ip }};Port=3306;Database=kaagent;User=Rise;Password={{ lookup('file', 'db_password.txt') | trim }};AllowPublicKeyRetrieval=True;"
 
-          Restart=on-failure
+          Restart=always
+          RestartSec=5
+          SyslogIdentifier=rise
 
           [Install]
           WantedBy=multi-user.target
