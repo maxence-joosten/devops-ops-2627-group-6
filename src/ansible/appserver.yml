@@ -3,6 +3,9 @@
   hosts: appservers
   become: true
 
+  vars_files:
+    - db-vault.yml   # vault_db_password
+
   tasks:
     - name: Ensure application user 'ops' exists
       ansible.builtin.user:
@@ -62,6 +65,25 @@
         creates: /usr/share/dotnet/dotnet
         executable: /bin/bash
 
+    - name: Create configuration directory for the application
+      ansible.builtin.file:
+        path: /etc/rise
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Write database connection string (secret) for the application
+      ansible.builtin.copy:
+        dest: /etc/rise/rise.env
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          ConnectionStrings__DatabaseConnection=Server={{ env_dbserver_ip }};Port=3306;Database=kaagent;User=Rise;Password={{ vault_db_password }};AllowPublicKeyRetrieval=True;
+      no_log: true
+      notify: Restart rise service
+
     - name: Create systemd service file for the application
       ansible.builtin.copy:
         dest: /etc/systemd/system/rise.service
@@ -84,7 +106,8 @@
 
           Environment=ASPNETCORE_ENVIRONMENT=Development
           Environment=DOTNET_NOLOGO=true
-          Environment="ConnectionStrings__DatabaseConnection=Server={{ env_dbserver_ip }};Port=3306;Database=kaagent;User=Rise;Password={{ lookup('file', 'db_password.txt') | trim }};AllowPublicKeyRetrieval=True;"
+          # Connection string (met DB-wachtwoord) staat in een apart bestand dat enkel root kan lezen
+          EnvironmentFile=/etc/rise/rise.env
 
           Restart=always
           RestartSec=5
@@ -92,7 +115,7 @@
 
           [Install]
           WantedBy=multi-user.target
-      notify: Reload rise service
+      notify: Restart rise service
 
     - name: Check if Rise.Server.dll is already deployed
       ansible.builtin.stat:
@@ -107,10 +130,12 @@
         daemon_reload: true
 
   handlers:
-    - name: Reload rise service
+    # Herstart enkel als de app al gedeployed is; anders enkel systemd herladen
+    - name: Restart rise service
       ansible.builtin.systemd:
         name: rise
         daemon_reload: true
+        state: "{{ 'restarted' if rise_dll.stat.exists else omit }}"
 
 - name: Install and configure Caddy
   ansible.builtin.import_playbook: install-caddy-app.yml

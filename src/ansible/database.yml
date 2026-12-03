@@ -6,6 +6,9 @@
   hosts: databankservers
   become: true
 
+  vars_files:
+    - db-vault.yml   # vault_db_password
+
   tasks:
     - name: Update apt cache
       ansible.builtin.apt:
@@ -60,10 +63,11 @@
       community.mysql.mysql_user:
         name: Rise
         host: "%"
-        password: "{{ lookup('file', 'db_password.txt') | trim }}"
+        password: "{{ vault_db_password }}"
         priv: "kaagent.*:ALL"
         state: present
         login_unix_socket: /var/run/mysqld/mysqld.sock
+      no_log: true
 
     # ---------- BACKUP (lokaal) ----------
     - name: Install cron, gzip, rsync, openssh-client and unzip
