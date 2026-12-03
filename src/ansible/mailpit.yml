@@ -1,0 +1,94 @@
+---
+- name: Configure Mailpit on monitoringservers
+  hosts: monitoringservers
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - grafana_admin_vault.txt
+
+  vars:
+    mailpit_dir: /opt/mailpit
+    mailpit_image: axllent/mailpit:latest
+    mailpit_smtp_port: 1025
+    mailpit_ui_port: 8025
+    mailpit_basic_auth_user: ""
+    mailpit_basic_auth_hash: ""
+
+  tasks:
+    - name: Install prerequisites for Docker
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create Docker keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Add Docker GPG key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/{{ 'debian' if ansible_facts['distribution'] == 'Debian' else 'ubuntu' }}/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Add Docker APT repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ 'amd64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }} signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/{{ 'debian' if ansible_facts['distribution'] == 'Debian' else 'ubuntu' }} {{ ansible_facts['distribution_release'] }} stable
+        filename: docker
+        state: present
+
+    - name: Install Docker Engine and Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Ensure Docker service is started and enabled
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create Mailpit directory
+      ansible.builtin.file:
+        path: "{{ mailpit_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy Mailpit docker-compose.yml
+      ansible.builtin.copy:
+        dest: "{{ mailpit_dir }}/docker-compose.yml"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          services:
+            mailpit:
+              image: {{ mailpit_image }}
+              container_name: kaagent-mailpit
+              restart: unless-stopped
+              ports:
+                - "{{ env_monitoring_ip }}:{{ mailpit_smtp_port }}:1025"
+                - "{{ env_monitoring_ip }}:{{ mailpit_ui_port }}:8025"
+
+    - name: Ensure Mailpit container is up and running
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ mailpit_dir }}"
+      register: mailpit_up
+      changed_when: "'Started' in mailpit_up.stdout or 'Created' in mailpit_up.stdout"
