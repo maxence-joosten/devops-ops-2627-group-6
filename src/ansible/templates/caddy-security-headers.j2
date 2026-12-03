@@ -1,0 +1,29 @@
+# Beheerd door Ansible (templates/caddy-security-headers.j2) - niet manueel aanpassen
+# Wordt in elke site-block van de Caddyfile geïmporteerd.
+header {
+	# Pas toe op het antwoord van de backend (Rise, Jenkins, Grafana, Prometheus)
+	defer
+
+{% if caddy_https_enabled | bool %}
+	# Browser verplichten om 1 jaar enkel HTTPS te gebruiken (ook voor subdomeinen)
+	Strict-Transport-Security "max-age=31536000; includeSubDomains"
+{% endif %}
+	# Geen MIME-sniffing: bestanden enkel uitvoeren als het juiste type
+	X-Content-Type-Options "nosniff"
+	# Volledige URL niet lekken naar andere sites
+	Referrer-Policy "strict-origin-when-cross-origin"
+	# Browser-API's die geen enkele van onze sites nodig heeft uitschakelen
+	Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+	# Venster isoleren van pagina's van andere origins (tegen o.a. tabnabbing)
+	Cross-Origin-Opener-Policy "same-origin"
+
+	# Geen software/versie-informatie prijsgeven
+	-Server
+	-X-Powered-By
+}
+
+# Clickjacking: enkel instellen als de applicatie zelf niets meestuurt
+# (Jenkins en Grafana zetten zelf al een waarde, die blijft dan behouden).
+# Aparte regels: in één blok zou Caddy beide pas zetten als ze allebei ontbreken.
+header ?X-Frame-Options "DENY"
+header ?Content-Security-Policy "frame-ancestors 'none'"

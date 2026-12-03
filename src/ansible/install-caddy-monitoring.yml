@@ -87,6 +87,15 @@
         state: present
         update_cache: true
 
+    - name: Plaats Caddy-snippet met security headers
+      ansible.builtin.template:
+        src: caddy-security-headers.j2
+        dest: /etc/caddy/security-headers.caddy
+        owner: root
+        group: caddy
+        mode: "0644"
+      notify: Herlaad Caddy
+
     - name: Plaats Caddy-configuratie voor Grafana
       ansible.builtin.copy:
         dest: /etc/caddy/Caddyfile
@@ -96,6 +105,7 @@
         content: |
           {% if caddy_https_enabled | bool %}
           {{ monitoring_domain }} {
+              import /etc/caddy/security-headers.caddy
               encode gzip
 
               reverse_proxy {{ grafana_internal_host }}:{{ grafana_internal_port }} {
@@ -112,6 +122,7 @@
           }
           {% else %}
           :{{ caddy_http_port }} {
+              import /etc/caddy/security-headers.caddy
               encode gzip
 
               reverse_proxy {{ grafana_internal_host }}:{{ grafana_internal_port }} {
@@ -128,6 +139,7 @@
               }
           }
           http://{{ env_monitoring_ip }}:{{ prometheus_internal_port | default(9090) }} {
+              import /etc/caddy/security-headers.caddy
               bind {{ env_monitoring_ip }}
               encode gzip
 
@@ -263,6 +275,32 @@
       delay: 10
       until: caddy_https_check.rc == 0
       when: caddy_https_enabled | bool
+
+    # ---------- Security headers controleren ----------
+    - name: Haal de response headers op via Caddy
+      ansible.builtin.command:
+        argv: >-
+          {{ ['curl', '--silent', '--show-error', '--output', '/dev/null', '--dump-header', '-',
+               '--connect-timeout', '5', '--max-time', '15']
+             + (['--resolve', monitoring_domain ~ ':443:127.0.0.1', 'https://' ~ monitoring_domain ~ '/']
+                if caddy_https_enabled | bool
+                else ['http://127.0.0.1:' ~ caddy_http_port ~ '/']) }}
+      register: caddy_headers_check
+      changed_when: false
+      failed_when: false
+
+    - name: Controleer dat de security headers aanwezig zijn
+      ansible.builtin.assert:
+        that:
+          - "'x-content-type-options: nosniff' in (caddy_headers_check.stdout | lower)"
+          - "'referrer-policy:' in (caddy_headers_check.stdout | lower)"
+          - "'permissions-policy:' in (caddy_headers_check.stdout | lower)"
+          - "'x-frame-options:' in (caddy_headers_check.stdout | lower)"
+          - "'strict-transport-security:' in (caddy_headers_check.stdout | lower) or not (caddy_https_enabled | bool)"
+          - "'server: caddy' not in (caddy_headers_check.stdout | lower)"
+        fail_msg: "Security headers ontbreken in het antwoord van Caddy: {{ caddy_headers_check.stdout }}"
+        success_msg: "Security headers zijn aanwezig."
+      when: caddy_headers_check.rc == 0
 
   handlers:
     - name: Herlaad Caddy

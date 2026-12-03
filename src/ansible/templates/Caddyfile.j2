@@ -4,6 +4,8 @@
 }
 
 {{ app_domain }} {
+    import /etc/caddy/security-headers.caddy
+
     tls {
         issuer acme {
             dir https://acme-v02.api.letsencrypt.org/directory
@@ -32,6 +34,8 @@
 }
 {% else %}
 http://:{{ caddy_http_port }} {
+    import /etc/caddy/security-headers.caddy
+
     @swagger path /swagger*
     respond @swagger 404
 
