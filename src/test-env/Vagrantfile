@@ -200,6 +200,17 @@ Vagrant.configure("2") do |config|
       ]
     end
 
+    # Monitoringserver als ontvanger van de DB-backups (play 2 van database.yml).
+    # Door de limit wordt play 1 (databankservers) hier overgeslagen.
+    mon.vm.provision "ansible_local" do |ansible|
+      ansible.playbook = "/vagrant/src/ansible/database.yml"
+      ansible.inventory_path = "/vagrant/src/ansible/inventory.ini"
+      ansible.limit = "monitoringserver_test"
+      ansible.raw_arguments = [
+        "--vault-password-file=/tmp/vault_pass.txt"
+      ]
+    end
+
     # Caddy rp
     mon.vm.provision "ansible_local" do |ansible|
       ansible.playbook = "/vagrant/src/ansible/install-caddy-monitoring.yml"
