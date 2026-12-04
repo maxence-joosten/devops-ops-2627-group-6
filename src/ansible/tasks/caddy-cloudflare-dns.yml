@@ -1,0 +1,72 @@
+# tasks/caddy-cloudflare-dns.yml
+# Gedeelde taken voor install-caddy-app/-build/-monitoring.yml (enkel acceptatie).
+#
+# Caddy vraagt het certificaat aan via de ACME DNS-01-challenge: Let's Encrypt
+# controleert een TXT-record (_acme-challenge.<domein>) dat Caddy via de
+# Cloudflare-API aanmaakt. De server zelf hoeft dus niet rechtstreeks bereikbaar
+# te zijn, waardoor aanvragen en vernieuwen ook werken als de Cloudflare-proxy
+# (oranje wolk) aan staat.
+---
+- name: Laad het Cloudflare API-token uit de vault
+  ansible.builtin.include_vars:
+    file: cloudflare-vault.yml   # vault_cloudflare_api_token
+  no_log: true
+
+- name: Controleer of het Cloudflare API-token ingevuld is
+  ansible.builtin.assert:
+    that:
+      - vault_cloudflare_api_token is defined
+      - (vault_cloudflare_api_token | length) > 20
+    fail_msg: "Zet vault_cloudflare_api_token in cloudflare-vault.yml (ansible-vault)."
+    quiet: true
+  no_log: true
+
+# Een 'apt upgrade' vervangt de Caddy-binary door de standaardversie zonder
+# Cloudflare-module; Caddy start dan niet meer op. Daarom vasthouden en Caddy
+# enkel via dit playbook bijwerken.
+- name: Houd het Caddy-pakket vast
+  ansible.builtin.dpkg_selections:
+    name: caddy
+    selection: hold
+
+- name: Controleer of de Cloudflare DNS-module in Caddy zit
+  ansible.builtin.command:
+    argv: [/usr/bin/caddy, list-modules]
+  register: caddy_modules
+  changed_when: false
+
+- name: Voeg de Cloudflare DNS-module toe aan Caddy
+  ansible.builtin.command:
+    argv: [/usr/bin/caddy, add-package, github.com/caddy-dns/cloudflare]
+  when: "'dns.providers.cloudflare' not in caddy_modules.stdout"
+  changed_when: true
+  notify: Herstart Caddy
+
+- name: Plaats het Cloudflare API-token voor Caddy
+  ansible.builtin.copy:
+    dest: /etc/caddy/cloudflare.env
+    content: "CF_API_TOKEN={{ vault_cloudflare_api_token }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Herstart Caddy
+
+- name: Maak systemd override-map voor Caddy aan
+  ansible.builtin.file:
+    path: /etc/systemd/system/caddy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Laat Caddy het Cloudflare API-token inlezen
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/caddy.service.d/cloudflare.conf
+    content: |
+      [Service]
+      EnvironmentFile=/etc/caddy/cloudflare.env
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Herstart Caddy

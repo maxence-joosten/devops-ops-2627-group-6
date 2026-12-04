@@ -1,17 +1,14 @@
 {% if caddy_https_enabled | bool %}
 {
     auto_https disable_redirects
+    # Certificaat bij Let's Encrypt via DNS-01-challenge bij Cloudflare,
+    # werkt ook met de Cloudflare-proxy aan (zie tasks/caddy-cloudflare-dns.yml)
+    acme_ca https://acme-v02.api.letsencrypt.org/directory
+    acme_dns cloudflare {env.CF_API_TOKEN}
 }
 
 {{ app_domain }} {
     import /etc/caddy/security-headers.caddy
-
-    tls {
-        issuer acme {
-            dir https://acme-v02.api.letsencrypt.org/directory
-            disable_http_challenge
-        }
-    }
 
     @swagger path /swagger*
     respond @swagger 404
@@ -49,4 +46,4 @@ http://:{{ caddy_http_port }} {
         format json
     }
 }
-{% endif %}
+{% endif %}

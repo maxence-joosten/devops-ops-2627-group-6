@@ -94,6 +94,10 @@
         state: present
         update_cache: true
 
+    - name: Certificaat via Cloudflare DNS-challenge voorbereiden (enkel acceptatie)
+      ansible.builtin.include_tasks: tasks/caddy-cloudflare-dns.yml
+      when: caddy_https_enabled | bool
+
     - name: Plaats Caddy-snippet met security headers
       ansible.builtin.template:
         src: caddy-security-headers.j2
@@ -110,7 +114,7 @@
         owner: root
         group: caddy
         mode: '0644'
-        validate: '/usr/bin/caddy validate --config %s --adapter caddyfile'
+        validate: "/bin/sh -c 'set -a; [ -f /etc/caddy/cloudflare.env ] && . /etc/caddy/cloudflare.env; /usr/bin/caddy validate --config %s --adapter caddyfile'"
       notify: Herlaad Caddy
 
     - name: Zorg dat de Caddy-logmap bestaat
@@ -209,6 +213,14 @@
       when: caddy_headers_check.rc == 0
 
   handlers:
+    # Staat bewust vóór "Herlaad Caddy": na het toevoegen van de Cloudflare-module
+    # moet het nieuwe binaire bestand eerst gestart worden voor de nieuwe config.
+    - name: Herstart Caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: restarted
+        daemon_reload: true
+
     - name: Herlaad Caddy
       ansible.builtin.systemd:
         name: caddy

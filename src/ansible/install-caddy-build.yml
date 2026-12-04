@@ -87,6 +87,10 @@
         state: present
         update_cache: true
 
+    - name: Certificaat via Cloudflare DNS-challenge voorbereiden (enkel acceptatie)
+      ansible.builtin.include_tasks: tasks/caddy-cloudflare-dns.yml
+      when: caddy_https_enabled | bool
+
     # Jenkins moet eerst naar zijn interne poort verhuizen, anders kan Caddy
     # poort {{ jenkins_webhook_port }} niet openen (nog in gebruik door Jenkins).
     - name: Maak systemd override-map voor Jenkins aan
@@ -128,6 +132,15 @@
         group: caddy
         mode: "0644"
         content: |
+          {% if caddy_https_enabled | bool %}
+          {
+              # Certificaat bij Let's Encrypt via DNS-01-challenge bij Cloudflare,
+              # werkt ook met de Cloudflare-proxy aan (zie tasks/caddy-cloudflare-dns.yml)
+              acme_ca https://acme-v02.api.letsencrypt.org/directory
+              acme_dns cloudflare {env.CF_API_TOKEN}
+          }
+          {% endif %}
+
           # Poort {{ jenkins_webhook_port }}: blijft bereikbaar voor de GitHub-webhook van de devs
           :{{ jenkins_webhook_port }} {
             import /etc/caddy/security-headers.caddy
@@ -186,7 +199,7 @@
             }
           }
           {% endif %}
-        validate: "/usr/bin/caddy validate --config %s --adapter caddyfile"
+        validate: "/bin/sh -c 'set -a; [ -f /etc/caddy/cloudflare.env ] && . /etc/caddy/cloudflare.env; /usr/bin/caddy validate --config %s --adapter caddyfile'"
       notify: Herlaad Caddy
 
     - name: Maak Caddy-logmap aan
@@ -294,6 +307,14 @@
       when: caddy_headers_check.rc == 0
 
   handlers:
+    # Staat bewust vóór "Herlaad Caddy": na het toevoegen van de Cloudflare-module
+    # moet het nieuwe binaire bestand eerst gestart worden voor de nieuwe config.
+    - name: Herstart Caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: restarted
+        daemon_reload: true
+
     - name: Herlaad Caddy
       ansible.builtin.systemd:
         name: caddy
@@ -303,4 +324,4 @@
       ansible.builtin.systemd:
         name: jenkins
         state: restarted
-        daemon_reload: true
+        daemon_reload: true
