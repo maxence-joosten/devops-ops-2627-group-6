@@ -27,7 +27,23 @@ Vagrant.configure("2") do |config|
     export DEBIAN_FRONTEND=noninteractive
 
     apt-get update
-    apt-get install -y ansible
+
+    # Recente ansible-core in een venv i.p.v. de verouderde apt-versie (2.10),
+    # zodat de collections uit requirements.yml werken.
+    # 2.17 is de laatste versie die op Python 3.10 (Ubuntu 22.04) draait.
+    apt-get remove -y ansible || true
+    apt-get install -y python3-venv
+    if [ ! -x /opt/ansible/bin/ansible-playbook ]; then
+      python3 -m venv /opt/ansible
+      /opt/ansible/bin/pip install --upgrade pip
+      /opt/ansible/bin/pip install "ansible-core>=2.17,<2.18"
+    fi
+    ln -sf /opt/ansible/bin/ansible* /usr/local/bin/
+
+    # Collections centraal installeren (zelfde requirements.yml als de control node)
+    ansible-galaxy collection install \
+      -r /vagrant/src/ansible/requirements.yml \
+      -p /usr/share/ansible/collections
 
     ansible-playbook \
       -i 'localhost,' \

@@ -1,0 +1,20 @@
+---
+# Alle collections die de playbooks gebruiken, op één plaats.
+#
+# Installeren:
+#   - control node (acceptatie): ansible-galaxy collection install -r src/ansible/requirements.yml
+#   - Vagrant-VM's (test):       gebeurt automatisch door de Vagrantfile
+#
+# De versies zijn begrensd zodat ze werken met ansible-core 2.17, de laatste
+# versie die op Python 3.10 van Ubuntu 22.04 (de Vagrant-box) draait.
+collections:
+  - name: ansible.posix          # authorized_key, selinux, sysctl
+    version: ">=2.0.0,<3.0.0"
+  - name: community.general      # ufw
+    version: ">=12.0.0,<13.0.0"
+  - name: community.mysql        # mysql_db, mysql_user
+    version: ">=3.0.0,<6.0.0"
+  - name: community.docker       # docker_container (Azurite in de testomgeving)
+    version: ">=5.0.0,<6.0.0"
+  - name: azure.azcollection     # Blob Storage (acceptatie)
+    version: ">=3.0.0,<5.0.0"
