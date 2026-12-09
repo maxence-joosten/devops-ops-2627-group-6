@@ -2,3 +2,11 @@
 ---
 caddy_https_enabled: true
 app_domain: "kaag-g01a.app"
+
+# Azure Blob Storage voor afbeeldingen (zie tasks/azure-blob-storage.yml)
+blob_provider: azure
+blob_resource_group: "DevOps"
+blob_location: "francecentral"
+# Wereldwijd uniek, 3-24 tekens, enkel kleine letters en cijfers
+blob_storage_account: "kaagg01aimages"
+blob_container: "images"

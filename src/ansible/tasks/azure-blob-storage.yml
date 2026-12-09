@@ -1,0 +1,50 @@
+---
+# Azure Blob Storage voor afbeeldingen (enkel acceptatieomgeving).
+# Wordt ingeladen door appserver.yml wanneer blob_provider: azure.
+
+- name: Azure Blob Storage aanmaken en connection string ophalen
+  delegate_to: localhost
+  run_once: true
+  become: false
+  block:
+    - name: Storage account aanmaken
+      azure.azcollection.azure_rm_storageaccount:
+        auth_source: cli
+        resource_group: "{{ blob_resource_group }}"
+        name: "{{ blob_storage_account }}"
+        location: "{{ blob_location }}"
+        account_type: Standard_LRS
+        kind: StorageV2
+        https_only: true
+        minimum_tls_version: TLS1_2
+        # Nodig zodat de browser afbeeldingen rechtstreeks kan laden.
+        # Enkel lezen is publiek; schrijven kan alleen met de connection string.
+        allow_blob_public_access: true
+        tags:
+          omgeving: acceptatie
+          beheerd-door: ansible
+
+    - name: Container aanmaken met publieke leestoegang op blobs
+      azure.azcollection.azure_rm_storageblob:
+        auth_source: cli
+        resource_group: "{{ blob_resource_group }}"
+        storage_account_name: "{{ blob_storage_account }}"
+        container: "{{ blob_container }}"
+        # 'blob' = losse bestanden lezen mag anoniem, de inhoud oplijsten niet
+        public_access: blob
+        state: present
+
+    - name: Connection string van de storage account ophalen
+      azure.azcollection.azure_rm_storageaccount_info:
+        auth_source: cli
+        resource_group: "{{ blob_resource_group }}"
+        name: "{{ blob_storage_account }}"
+        show_connection_string: true
+      register: blob_account_info
+      no_log: true
+
+    - name: Connection string bewaren voor rise.env
+      ansible.builtin.set_fact:
+        blob_connection_string: "{{ blob_account_info.storageaccounts[0].primary_endpoints.blob.connectionstring }}"
+        blob_public_base_url: "https://{{ blob_storage_account }}.blob.core.windows.net/{{ blob_container }}"
+      no_log: true

@@ -73,7 +73,15 @@
         group: root
         mode: '0700'
 
-    - name: Write database connection string (secret) for the application
+    - name: Provision Azure Blob Storage for images (acceptatie)
+      ansible.builtin.include_tasks: tasks/azure-blob-storage.yml
+      when: blob_provider | default('none') == 'azure'
+
+    - name: Start Azurite blob emulator for images (test)
+      ansible.builtin.include_tasks: tasks/azurite-blob-storage.yml
+      when: blob_provider | default('none') == 'azurite'
+
+    - name: Write connection strings (secrets) for the application
       ansible.builtin.copy:
         dest: /etc/rise/rise.env
         owner: root
@@ -81,6 +89,11 @@
         mode: '0600'
         content: |
           ConnectionStrings__DatabaseConnection=Server={{ env_dbserver_ip }};Port=3306;Database=kaagent;User=Rise;Password={{ vault_db_password }};AllowPublicKeyRetrieval=True;
+          {% if blob_connection_string is defined %}
+          ConnectionStrings__BlobStorage={{ blob_connection_string }}
+          BlobStorage__ContainerName={{ blob_container }}
+          BlobStorage__PublicBaseUrl={{ blob_public_base_url }}
+          {% endif %}
       no_log: true
       notify: Restart rise service
 
