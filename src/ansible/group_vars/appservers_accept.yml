@@ -5,8 +5,14 @@ app_domain: "kaag-g01a.app"
 
 # Azure Blob Storage voor afbeeldingen (zie tasks/azure-blob-storage.yml)
 blob_provider: azure
-blob_resource_group: "DevOps"
+# false: storage account manueel aangemaakt, connection string in blob-vault.yml
+# true:  Ansible maakt alles zelf aan via 'az login' (geblokkeerd door Conditional Access)
+blob_provision: false
+blob_resource_group: "DevOps-KAAGent"
 blob_location: "francecentral"
 # Wereldwijd uniek, 3-24 tekens, enkel kleine letters en cijfers
 blob_storage_account: "kaagg01aimages"
 blob_container: "images"
+
+# Enkel nodig bij blob_provision: true - Python-venv met de Azure SDK op de control node
+azure_python_interpreter: "{{ lookup('ansible.builtin.env', 'HOME') }}/.venvs/azure/bin/python"

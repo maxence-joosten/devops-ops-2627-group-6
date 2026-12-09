@@ -1,11 +1,48 @@
 ---
 # Azure Blob Storage voor afbeeldingen (enkel acceptatieomgeving).
 # Wordt ingeladen door appserver.yml wanneer blob_provider: azure.
+#
+# Twee manieren, gekozen met blob_provision in group_vars/appservers_accept.yml:
+#   false (standaard): storage account + container werden manueel in de Azure Portal
+#          aangemaakt; de connection string komt uit de versleutelde blob-vault.yml.
+#          Nodig omdat Conditional Access van de tenant 'az login' blokkeert (AADSTS53003).
+#   true:  Ansible maakt storage account + container zelf aan via de Azure API
+#          (vereist 'az login' + de Azure SDK op de control node).
 
+# ---------- Manier 1: connection string uit Ansible Vault ----------
+- name: Connection string uit Ansible Vault gebruiken
+  when: not (blob_provision | default(false) | bool)
+  block:
+    - name: Versleutelde blob-vault.yml inladen
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/blob-vault.yml"
+      no_log: true
+
+    - name: Controleer dat de connection string bij de juiste storage account hoort
+      ansible.builtin.assert:
+        that:
+          - vault_blob_connection_string is defined
+          - ("AccountName=" ~ blob_storage_account ~ ";") in vault_blob_connection_string
+        fail_msg: >-
+          vault_blob_connection_string ontbreekt in blob-vault.yml of hoort niet bij
+          storage account '{{ blob_storage_account }}'.
+        quiet: true
+
+    - name: Connection string bewaren voor rise.env
+      ansible.builtin.set_fact:
+        blob_connection_string: "{{ vault_blob_connection_string }}"
+        blob_public_base_url: "https://{{ blob_storage_account }}.blob.core.windows.net/{{ blob_container }}"
+      no_log: true
+
+# ---------- Manier 2: automatisch aanmaken via de Azure API ----------
 - name: Azure Blob Storage aanmaken en connection string ophalen
+  when: blob_provision | default(false) | bool
   delegate_to: localhost
   run_once: true
   become: false
+  vars:
+    # Python met de Azure SDK op de control node (venv, zie group_vars/appservers_accept.yml)
+    ansible_python_interpreter: "{{ azure_python_interpreter | default(ansible_playbook_python) }}"
   block:
     - name: Storage account aanmaken
       azure.azcollection.azure_rm_storageaccount:
