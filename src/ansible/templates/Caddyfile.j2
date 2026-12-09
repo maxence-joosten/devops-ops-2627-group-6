@@ -35,6 +35,17 @@ http://:{{ caddy_http_port }} {
 
     @swagger path /swagger*
     respond @swagger 404
+{% if blob_provider | default('none') == 'azurite' %}
+
+    # Azurite (blob-emulator): afbeeldingen enkel lezen via dezelfde poort als de app
+    @blob {
+        method GET HEAD
+        path /{{ blob_storage_account }}/{{ blob_container }}/*
+    }
+    handle @blob {
+        reverse_proxy 127.0.0.1:{{ azurite_blob_port }}
+    }
+{% endif %}
 
     reverse_proxy {{ app_backend_host }}:{{ app_backend_port }}
 

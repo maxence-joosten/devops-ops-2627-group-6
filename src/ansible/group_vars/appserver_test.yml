@@ -3,3 +3,12 @@ caddy_https_enabled: false
 caddy_http_port: 80
 app_backend_host: 127.0.0.1
 app_backend_port: 5000
+
+# Blob storage: Azurite-emulator i.p.v. Azure (zie tasks/azurite-blob-storage.yml)
+blob_provider: azurite
+blob_storage_account: devstoreaccount1
+blob_container: images
+azurite_image: mcr.microsoft.com/azure-storage/azurite:latest
+azurite_blob_port: 10000
+# Vaste ontwikkelsleutel van Azurite, publiek gedocumenteerd door Microsoft (geen geheim)
+azurite_connection_string: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:{{ azurite_blob_port }}/devstoreaccount1;"

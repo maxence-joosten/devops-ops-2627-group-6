@@ -1,0 +1,84 @@
+---
+# Azurite: lokale emulator van Azure Blob Storage (enkel testomgeving).
+# Wordt ingeladen door appserver.yml wanneer blob_provider: azurite.
+#
+# Azurite draait als Docker-container op de appserver en luistert enkel op 127.0.0.1.
+# De app praat er rechtstreeks mee; de browser laadt afbeeldingen via Caddy:
+#   http://<appserver>/devstoreaccount1/images/<bestand>
+
+- name: Docker installeren voor Azurite
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - python3-requests   # nodig voor community.docker
+      - python3-venv       # voor de Azure SDK hieronder
+    state: present
+    update_cache: true
+
+- name: Docker starten
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Datamap voor Azurite aanmaken (blijft bewaard bij herstart)
+  ansible.builtin.file:
+    path: /var/lib/azurite
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Azurite-container starten
+  community.docker.docker_container:
+    name: azurite
+    image: "{{ azurite_image }}"
+    command: >-
+      azurite-blob --blobHost 0.0.0.0 --blobPort 10000
+      --location /data --skipApiVersionCheck
+    # Enkel lokaal publiceren: van buitenaf alleen lezen via Caddy
+    published_ports:
+      - "127.0.0.1:{{ azurite_blob_port }}:10000"
+    volumes:
+      - /var/lib/azurite:/data
+    restart_policy: unless-stopped
+    state: started
+
+- name: Wachten tot Azurite bereikbaar is
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ azurite_blob_port }}"
+    timeout: 60
+
+- name: Azure SDK voor Python installeren (om de container aan te maken)
+  ansible.builtin.pip:
+    name: azure-storage-blob
+    virtualenv: /opt/azurite-tools
+    virtualenv_command: python3 -m venv
+
+- name: Container aanmaken met publieke leestoegang op blobs
+  ansible.builtin.command:
+    argv:
+      - /opt/azurite-tools/bin/python
+      - "-"
+    stdin: |
+      import os
+      from azure.core.exceptions import ResourceExistsError
+      from azure.storage.blob import BlobServiceClient
+
+      service = BlobServiceClient.from_connection_string(os.environ["BLOB_CONNECTION_STRING"])
+      try:
+          service.create_container(os.environ["BLOB_CONTAINER"], public_access="blob")
+          print("created")
+      except ResourceExistsError:
+          print("exists")
+  environment:
+    BLOB_CONNECTION_STRING: "{{ azurite_connection_string }}"
+    BLOB_CONTAINER: "{{ blob_container }}"
+  register: azurite_container
+  changed_when: "'created' in azurite_container.stdout"
+
+- name: Gegevens bewaren voor rise.env
+  ansible.builtin.set_fact:
+    blob_connection_string: "{{ azurite_connection_string }}"
+    blob_public_base_url: "http://{{ env_appserver_ip }}/{{ blob_storage_account }}/{{ blob_container }}"
