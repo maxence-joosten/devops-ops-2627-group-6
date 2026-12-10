@@ -150,6 +150,33 @@
             ]}]}
       notify: Restart CrowdSec
 
+    - name: Load Discord webhook for security notifications
+      include_vars:
+        file: crowdsec-vault.yml
+      no_log: true
+      when: not (is_local | bool)
+
+    - name: Send bans to Discord, bundled per 5 minutes
+      copy:
+        dest: /etc/crowdsec/notifications/discord.yaml
+        mode: '0600'
+        content: |
+          type: http
+          name: discord
+          log_level: info
+          group_wait: 5m
+          url: {{ vault_crowdsec_discord_webhook }}
+          method: POST
+          headers:
+            Content-Type: application/json
+          format: |
+            {"username": "CrowdSec", "content": "🛡️ **{{ inventory_hostname }}**: {% raw %}{{ len . }}{% endraw %} IP(s) gebanned", "embeds": [
+            {% raw %}{{- range $i, $a := . }}{{ if lt $i 10 }}{{ if $i }},{{ end }}{"color": 15158332, "fields": [{"name": "IP", "value": "{{ $a.Source.Value }}", "inline": true}, {"name": "Land/regio", "value": "{{ if $a.Source.Cn }}{{ $a.Source.Cn }}{{ else }}onbekend{{ end }}", "inline": true}, {"name": "Duur", "value": "{{ (index $a.Decisions 0).Duration }}", "inline": true}, {"name": "Scenario", "value": "{{ $a.Scenario }}"}]}{{ end }}{{ end }}{% endraw %}
+            ]}
+      no_log: true
+      when: not (is_local | bool)
+      notify: Restart CrowdSec
+
     - name: Ban attackers and notify Loki
       copy:
         dest: /etc/crowdsec/profiles.yaml
@@ -163,6 +190,7 @@
              duration: 4h
           notifications:
            - loki
+           {{ '- discord' if not (is_local | bool) else '' }}
           on_success: break
           ---
           name: default_range_remediation
@@ -173,6 +201,7 @@
              duration: 4h
           notifications:
            - loki
+           {{ '- discord' if not (is_local | bool) else '' }}
           on_success: break
       notify: Restart CrowdSec
 
