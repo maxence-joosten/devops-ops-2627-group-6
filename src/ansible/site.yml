@@ -6,7 +6,7 @@
   vars:
     # Liefst in Ansible Vault zetten (vault_jenkins_admin_password); 'DevOps' is enkel de fallback
     jenkins_admin_user: admin
-    jenkins_admin_password: "{{ lookup('file', 'jenkins_admin_password.txt') | trim }}"
+    jenkins_admin_password: "{{ vault_jenkins_admin_password if vault_jenkins_admin_password is defined else lookup('file', 'jenkins_admin_password.txt') | trim }}"
     # Per omgeving in inventory.ini te zetten (env_jenkins_url), anders http://<ip>:8080/
     jenkins_url: "{{ env_jenkins_url | default('http://' + ansible_host + ':8080/') }}"
     # Alle plugins (dependencies worden automatisch mee geïnstalleerd)
