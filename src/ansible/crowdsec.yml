@@ -1,0 +1,119 @@
+---
+- name: Install CrowdSec with firewall bouncer
+  hosts: all
+  become: true
+
+  vars:
+    crowdsec_lapi_port: 8090
+    crowdsec_whitelist:
+      - "100.64.0.0/10"
+      - "192.168.56.0/24"
+
+  tasks:
+    - name: Create apt keyrings directory
+      file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: '0755'
+
+    - name: Download CrowdSec repository key
+      get_url:
+        url: https://packagecloud.io/crowdsec/crowdsec/gpgkey
+        dest: /etc/apt/keyrings/crowdsec.asc
+        mode: '0644'
+
+    - name: Add CrowdSec repository
+      apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/crowdsec.asc] https://packagecloud.io/crowdsec/crowdsec/ubuntu {{ ansible_distribution_release }} main"
+        filename: crowdsec
+        state: present
+
+    - name: Create CrowdSec config directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /etc/crowdsec
+        - /etc/crowdsec/bouncers
+
+    - name: Set CrowdSec local API port
+      copy:
+        dest: /etc/crowdsec/config.yaml.local
+        mode: '0644'
+        content: |
+          api:
+            server:
+              listen_uri: 127.0.0.1:{{ crowdsec_lapi_port }}
+      notify: Restart CrowdSec
+
+    - name: Point cscli to the local API port
+      copy:
+        dest: /etc/crowdsec/local_api_credentials.yaml.local
+        mode: '0600'
+        content: |
+          url: http://127.0.0.1:{{ crowdsec_lapi_port }}
+      notify: Restart CrowdSec
+
+    - name: Point firewall bouncer to the local API port
+      copy:
+        dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local
+        mode: '0600'
+        content: |
+          api_url: http://127.0.0.1:{{ crowdsec_lapi_port }}/
+      notify: Restart firewall bouncer
+
+    - name: Install CrowdSec and firewall bouncer
+      apt:
+        name:
+          - crowdsec
+          - crowdsec-firewall-bouncer-iptables
+        state: present
+        update_cache: true
+
+    - name: Whitelist internal networks
+      copy:
+        dest: /etc/crowdsec/parsers/s02-enrich/internal-whitelist.yaml
+        mode: '0644'
+        content: |
+          name: local/internal-whitelist
+          description: "Never ban Tailnet and Vagrant networks"
+          whitelist:
+            reason: "internal network"
+            cidr: {{ crowdsec_whitelist | to_json }}
+      notify: Restart CrowdSec
+
+    - name: Enable CrowdSec and firewall bouncer
+      service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop:
+        - crowdsec
+        - crowdsec-firewall-bouncer
+
+    - name: Apply config changes
+      meta: flush_handlers
+
+    - name: Check CrowdSec local API
+      command: cscli lapi status
+      changed_when: false
+      check_mode: false
+
+    - name: Check firewall bouncer is registered
+      command: cscli bouncers list -o raw
+      register: crowdsec_bouncers
+      changed_when: false
+      check_mode: false
+      failed_when: "'firewall-bouncer' not in crowdsec_bouncers.stdout"
+
+  handlers:
+    - name: Restart CrowdSec
+      service:
+        name: crowdsec
+        state: restarted
+
+    - name: Restart firewall bouncer
+      service:
+        name: crowdsec-firewall-bouncer
+        state: restarted
