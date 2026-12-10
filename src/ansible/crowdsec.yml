@@ -118,6 +118,20 @@
             cidr: {{ (crowdsec_whitelist + cloudflare_ip_ranges) | to_json }}
       notify: Restart CrowdSec
 
+    - name: Ignore Jenkins 403 responses on the buildserver
+      copy:
+        dest: /etc/crowdsec/parsers/s02-enrich/jenkins-403-whitelist.yaml
+        mode: '0644'
+        content: |
+          name: local/jenkins-403-whitelist
+          description: "Jenkins answers 403 on expired sessions, not an attack"
+          whitelist:
+            reason: "Jenkins 403"
+            expression:
+              - evt.Meta.http_status == '403'
+      when: "'buildservers' in group_names"
+      notify: Restart CrowdSec
+
     - name: Send every ban to Loki
       copy:
         dest: /etc/crowdsec/notifications/loki.yaml
