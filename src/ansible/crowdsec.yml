@@ -118,6 +118,50 @@
             cidr: {{ (crowdsec_whitelist + cloudflare_ip_ranges) | to_json }}
       notify: Restart CrowdSec
 
+    - name: Send every ban to Loki
+      copy:
+        dest: /etc/crowdsec/notifications/loki.yaml
+        mode: '0600'
+        content: |
+          type: http
+          name: loki
+          log_level: info
+          url: http://{{ env_monitoring_ip }}:3100/loki/api/v1/push
+          method: POST
+          headers:
+            Content-Type: application/json
+          format: |
+            {"streams": [{"stream": {"job": "crowdsec", "host": "{{ inventory_hostname }}"}, "values": [
+            {% raw %}{{- range $i, $a := . }}{{ if $i }},{{ end }}["{{ toDate "2006-01-02T15:04:05Z07:00" $a.StartAt | unixEpoch }}000000000", "ip={{ $a.Source.Value }} country=\"{{ $a.Source.Cn }}\" scenario=\"{{ $a.Scenario }}\" duration={{ (index $a.Decisions 0).Duration }}"]{{ end }}{% endraw %}
+            ]}]}
+      notify: Restart CrowdSec
+
+    - name: Ban attackers and notify Loki
+      copy:
+        dest: /etc/crowdsec/profiles.yaml
+        mode: '0644'
+        content: |
+          name: default_ip_remediation
+          filters:
+           - Alert.Remediation == true && Alert.GetScope() == "Ip"
+          decisions:
+           - type: ban
+             duration: 4h
+          notifications:
+           - loki
+          on_success: break
+          ---
+          name: default_range_remediation
+          filters:
+           - Alert.Remediation == true && Alert.GetScope() == "Range"
+          decisions:
+           - type: ban
+             duration: 4h
+          notifications:
+           - loki
+          on_success: break
+      notify: Restart CrowdSec
+
     - name: Enable CrowdSec and firewall bouncer
       service:
         name: "{{ item }}"
