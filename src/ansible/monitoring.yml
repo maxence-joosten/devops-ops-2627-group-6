@@ -91,6 +91,12 @@
                 - { targets: ['localhost:9100'], labels: { host: monitoringserver } }
                 - { targets: ['{{ env_dbserver_ip }}:9100'], labels: { host: databankserver } }
             - { job_name: mariadb, static_configs: [{ targets: ['{{ env_dbserver_ip }}:9104'] }] }
+            - job_name: crowdsec
+              static_configs:
+                - { targets: ['{{ env_buildserver_ip }}:6060'], labels: { host: buildserver } }
+                - { targets: ['{{ env_appserver_ip }}:6060'], labels: { host: appserver } }
+                - { targets: ['localhost:6060'], labels: { host: monitoringserver } }
+                - { targets: ['{{ env_dbserver_ip }}:6060'], labels: { host: databankserver } }
       notify: Restart Prometheus
 
     - name: Configure Prometheus service
@@ -318,6 +324,28 @@
             replace: '"title": "System Metrics"',
           }
         - { regexp: '\$\{DS_PROMETHEUS\}', replace: 'prometheus' }
+      notify: Restart Grafana
+
+    - name: Download CrowdSec dashboards
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/crowdsecurity/grafana-dashboards/master/dashboards_v5/{{ item.src }}"
+        dest: "/var/lib/grafana/dashboards/{{ item.dest }}"
+        owner: grafana
+        group: grafana
+        mode: '0644'
+      loop:
+        - { src: 'Crowdsec%20Overview.json', dest: crowdsec-overview.json }
+        - { src: 'Crowdsec%20Insight.json', dest: crowdsec-insight.json }
+      notify: Restart Grafana
+
+    - name: Point CrowdSec dashboards to the Prometheus datasource
+      ansible.builtin.replace:
+        path: "/var/lib/grafana/dashboards/{{ item }}"
+        regexp: '\$\{DS_PROMETHEUS\}'
+        replace: 'prometheus'
+      loop:
+        - crowdsec-overview.json
+        - crowdsec-insight.json
       notify: Restart Grafana
 
     - name: Create MariaDB dashboard

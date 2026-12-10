@@ -5,6 +5,7 @@
 
   vars:
     crowdsec_lapi_port: 8090
+    crowdsec_metrics_port: 6060
     crowdsec_whitelist:
       - "100.64.0.0/10"
       - "192.168.56.0/24"
@@ -60,7 +61,7 @@
         - /etc/crowdsec
         - /etc/crowdsec/bouncers
 
-    - name: Set CrowdSec local API port
+    - name: Set CrowdSec local API port and metrics address
       copy:
         dest: /etc/crowdsec/config.yaml.local
         mode: '0644'
@@ -68,7 +69,18 @@
           api:
             server:
               listen_uri: 127.0.0.1:{{ crowdsec_lapi_port }}
+          prometheus:
+            listen_addr: 0.0.0.0
+            listen_port: {{ crowdsec_metrics_port }}
       notify: Restart CrowdSec
+
+    - name: Allow CrowdSec metrics only from the monitoringserver
+      ufw:
+        rule: allow
+        port: "{{ crowdsec_metrics_port }}"
+        proto: tcp
+        src: "{{ env_monitoring_ip }}"
+        comment: "CrowdSec metrics"
 
     - name: Point cscli to the local API port
       copy:
