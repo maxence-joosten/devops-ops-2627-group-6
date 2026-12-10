@@ -94,6 +94,10 @@
           BlobStorage__ContainerName={{ blob_container }}
           BlobStorage__PublicBaseUrl={{ blob_public_base_url }}
           {% endif %}
+          EmailSettings__Server={{ env_monitoring_ip }}
+          EmailSettings__Port=1025
+          EmailSettings__Username=
+          EmailSettings__Password=
       no_log: true
       notify: Restart rise service
 
