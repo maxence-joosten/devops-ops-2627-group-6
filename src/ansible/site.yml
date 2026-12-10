@@ -14,6 +14,7 @@
       # Configuratie & job zelf
       - configuration-as-code
       - job-dsl
+      - role-strategy
       # Pipeline
       - workflow-aggregator
       - pipeline-stage-view
@@ -333,8 +334,29 @@
                   - id: "{{ jenkins_admin_user }}"
                     password: "{{ jenkins_admin_password }}"
             authorizationStrategy:
-              loggedInUsersCanDoAnything:
-                allowAnonymousRead: false
+              roleBased:
+                roles:
+                  global:
+                    - name: "admin"
+                      pattern: ".*"
+                      permissions:
+                        - "Overall/Administer"
+                      entries:
+                        - user: "{{ jenkins_admin_user }}"
+                    - name: "Dev"
+                      pattern: ".*"
+                      permissions:
+                        - "Overall/Read"
+                      entries:
+                        - user: "devs"
+                  items:
+                    - name: "Developer"
+                      pattern: "RISE-CI-CD.*"
+                      permissions:
+                        - "Job/Read"
+                        - "Job/Build"
+                      entries:
+                        - user: "devs"
 
           unclassified:
             location:
