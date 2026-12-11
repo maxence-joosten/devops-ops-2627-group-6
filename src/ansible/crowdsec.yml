@@ -98,13 +98,24 @@
           api_url: http://127.0.0.1:{{ crowdsec_lapi_port }}/
       notify: Restart firewall bouncer
 
-    - name: Install CrowdSec and firewall bouncer
+    - name: Install CrowdSec
       apt:
-        name:
-          - crowdsec
-          - crowdsec-firewall-bouncer-iptables
+        name: crowdsec
         state: present
         update_cache: true
+
+    - name: Wait for CrowdSec local API
+      command: cscli lapi status
+      register: lapi_ready
+      until: lapi_ready.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    - name: Install firewall bouncer
+      apt:
+        name: crowdsec-firewall-bouncer-iptables
+        state: present
 
     - name: Whitelist internal networks and Cloudflare
       copy:
