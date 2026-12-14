@@ -1,6 +1,6 @@
 # CI/CD-pipeline (Jenkins)
 
-Dit diagram toont hoe een wijziging van de developers automatisch op de acceptatieomgeving komt. De pipeline staat in de `Jenkinsfile` van de ops-repo, Jenkins draait op de buildserver (`build-azure`).
+Dit diagram toont hoe een wijziging van de developers automatisch op de acceptatieomgeving komt. De pipeline staat in de `Jenkinsfile` van de ops-repo, Jenkins draait op de buildserver.
 
 ```mermaid
 flowchart TD

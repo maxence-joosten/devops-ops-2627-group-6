@@ -8,7 +8,7 @@ flowchart TD
         Ops["Operator (ops)"]
         User["Gebruiker"]
         Git["GitHub Repository"]
-        Discord["Discord (DevChannel)"]
+        Discord["Discord"]
     end
 
     %% Externe diensten
@@ -31,7 +31,7 @@ flowchart TD
             CaddyBuild["Caddy Reverse Proxy<br/>Let's Encrypt-certificaat<br/>443 (build.kaag-g01a.app)<br/>8080 (GitHub-webhook)<br/>Security headers & JSON access log"]
             JenkinsCtl["Jenkins CI (127.0.0.1:8081, JCasC)<br/>Pipeline: lint, build, test, publish, deploy<br/>(details: cicd-pipeline.md)"]
             DockerBuild["Docker<br/>Testcontainers (MariaDB)"]
-            NodeBuild["Node Exporter<br/>poort 9100"]
+            AgentsBuild["Monitoring-agent<br/>Node Exporter :9100"]
             HardeningBuild["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse, jenkins-auth)"]
             CrowdSecBuild["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
         end
@@ -43,8 +43,7 @@ flowchart TD
             subgraph AppServerVM ["AppServer VM (app-azure: 100.107.18.93)"]
                 CaddyApp["Caddy Reverse Proxy<br/>Let's Encrypt-certificaat<br/>443 (kaag-g01a.app), /swagger geblokkeerd<br/>Security headers & JSON access log"]
                 RiseApp["RISE ASP.NET Core App<br/>rise.service (ops)<br/>127.0.0.1:5000"]
-                AlloyApp["Grafana Alloy<br/>/var/log/caddy/access.log"]
-                NodeApp["Node Exporter<br/>poort 9100"]
+                AgentsApp["Monitoring-agents<br/>Node Exporter, Alloy (Caddy-log)"]
                 HardeningApp["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse)"]
                 CrowdSecApp["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
             end
@@ -53,9 +52,7 @@ flowchart TD
             subgraph DBServerVM ["DBServer VM (db-azure: 100.81.70.55)"]
                 MariaDB[("MariaDB (0.0.0.0:3306)<br/>DB: kaagent")]
                 BackupCron["Cron Backup Script<br/>02:00 -> /var/backups/mariadb"]
-                MariaDBExp["prometheus-mysqld-exporter<br/>poort 9104"]
-                AlloyDB["Grafana Alloy<br/>slow.log & error.log ([ERROR] filtered)"]
-                NodeDB["Node Exporter<br/>poort 9100"]
+                AgentsDB["Monitoring-agents<br/>Node Exporter, mysqld-exporter,<br/>Alloy (MariaDB-logs)"]
                 HardeningDB["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd)"]
                 CrowdSecDB["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
             end
@@ -63,11 +60,7 @@ flowchart TD
             %% Monitoring VM
             subgraph MonitoringVM ["Monitoring VM (monitoring-azure: 100.86.12.11)"]
                 CaddyMon["Caddy Reverse Proxy<br/>Let's Encrypt-certificaat<br/>443 (monitoring.kaag-g01a.app)<br/>Security headers & JSON access log"]
-                Grafana["Grafana<br/>127.0.0.1:3000<br/>Dashboards: Node, MariaDB, webserver,<br/>Jenkins, CrowdSec"]
-                Prometheus["Prometheus<br/>127.0.0.1:9090 (30d)"]
-                Loki["Loki<br/>poort 3100 (incl. /otlp, 30d)"]
-                AlloyMon["Grafana Alloy<br/>syslog & auth.log"]
-                NodeMon["Node Exporter<br/>poort 9100"]
+                MonStack["Monitoringstack<br/>Prometheus + Loki (30d), Grafana<br/>dashboards & alerts, eigen agents<br/>(details: monitoring.md)"]
                 BackupStore[("Offsite DB Backups<br/>/var/backups/databank (14d)")]
                 HardeningMon["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse)"]
                 CrowdSecMon["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
@@ -91,7 +84,7 @@ flowchart TD
     DiscordBot -->|"Trigger webhook (127.0.0.1)"| JenkinsCtl
     Git -->|"Webhook :8080/generic-webhook-trigger"| CaddyBuild
     CaddyBuild -->|"Reverse proxy -> 127.0.0.1:8081"| JenkinsCtl
-    CaddyMon -->|"Reverse proxy -> 127.0.0.1:3000"| Grafana
+    CaddyMon -->|"Reverse proxy -> Grafana 127.0.0.1:3000"| MonStack
 
 
     %% CI/CD Pipeline & Deployment
@@ -100,7 +93,7 @@ flowchart TD
 
     %% Discord Feedback Flow
     JenkinsCtl -->|"Webhook: build/deploy status"| Discord
-    Grafana -->|"Alerting (contact point)"| Discord
+    MonStack -.->|"Alerts (contact point)"| Discord
     Discord -.->|"Notificatie"| Dev
 
     %% Applicatie, Database & Backup Dataflow
@@ -115,26 +108,11 @@ flowchart TD
     BackupCron -->|"rsync over SSH (dbbackup)"| BackupStore
     BackupCron -->|"rclone copy"| OneDrive
 
-    %% Logging Flow (-> Loki poort 3100)
-    AlloyApp -->|"Push job=webserver"| Loki
-    AlloyDB -->|"Push job=mariadb_slow / mariadb_error"| Loki
-    AlloyMon -->|"Push job=syslog / auth (localhost)"| Loki
-    JenkinsCtl -.->|"OpenTelemetry OTLP<br/>service_name=jenkins"| Loki
-    CrowdSecBuild & CrowdSecApp & CrowdSecDB & CrowdSecMon -->|"Bans: job=crowdsec"| Loki
+    %% Monitoring & logging (details: monitoring.md)
+    AgentsBuild & AgentsApp & AgentsDB -->|"Metrics & logs"| MonStack
+    JenkinsCtl -.->|"Buildlogs (OpenTelemetry)"| MonStack
+    CrowdSecBuild & CrowdSecApp & CrowdSecDB & CrowdSecMon -->|"Metrics & bans"| MonStack
     CrowdSecBuild & CrowdSecApp & CrowdSecDB & CrowdSecMon -.->|"Bans (gebundeld per 5 min)"| Discord
-
-    %% Monitoring Flow (Prometheus Scrapes)
-    Prometheus -->|"Scrape 9100"| NodeBuild
-    Prometheus -->|"Scrape 9100"| NodeApp
-    Prometheus -->|"Scrape 9100"| NodeDB
-    Prometheus -->|"Scrape localhost:9100"| NodeMon
-    Prometheus -->|"Scrape 9104"| MariaDBExp
-    Prometheus -->|"Scrape 6060"| CrowdSecBuild & CrowdSecApp & CrowdSecDB & CrowdSecMon
-    MariaDBExp -->|"127.0.0.1:3306 (exporter)"| MariaDB
-
-    %% Grafana Data Sources
-    Grafana -->|"PromQL (localhost:9090)"| Prometheus
-    Grafana -->|"LogQL (localhost:3100)"| Loki
 
     %% Styling
     classDef roleStyle fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
@@ -150,13 +128,13 @@ flowchart TD
     class Discord commStyle;
     class Cloudflare,OneDrive externStyle;
     class BlobImages storageStyle;
-    class DiscordBot,CaddyBuild,JenkinsCtl,DockerBuild,NodeBuild,HardeningBuild,CrowdSecBuild buildStyle;
-    class CaddyApp,RiseApp,AlloyApp,NodeApp,HardeningApp,CrowdSecApp appStyle;
-    class MariaDB,BackupCron,MariaDBExp,AlloyDB,NodeDB,HardeningDB,CrowdSecDB dbStyle;
-    class CaddyMon,Prometheus,Loki,Grafana,AlloyMon,NodeMon,BackupStore,HardeningMon,CrowdSecMon,Mailpit monitorStyle;
+    class DiscordBot,CaddyBuild,JenkinsCtl,DockerBuild,AgentsBuild,HardeningBuild,CrowdSecBuild buildStyle;
+    class CaddyApp,RiseApp,AgentsApp,HardeningApp,CrowdSecApp appStyle;
+    class MariaDB,BackupCron,AgentsDB,HardeningDB,CrowdSecDB dbStyle;
+    class CaddyMon,MonStack,BackupStore,HardeningMon,CrowdSecMon,Mailpit monitorStyle;
 ```
 
-De stappen van de Jenkins-pipeline staan uitgewerkt in een apart diagram: [CI/CD-pipeline](cicd-pipeline.md).
+Twee onderdelen staan uitgewerkt in een apart diagram: de Jenkins-pipeline in [CI/CD-pipeline](cicd-pipeline.md) en de metrics, logs, dashboards en alerts in [Monitoring en logging](monitoring.md).
 
 **Legenda pijlen**
 
