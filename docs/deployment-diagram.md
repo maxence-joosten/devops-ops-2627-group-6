@@ -29,18 +29,7 @@ flowchart TD
         subgraph BuildEnv ["Buildserver VM (build-azure: 100.124.64.2)"]
             DiscordBot["Discord Build Bot<br/>systemd service (discord.py)"]
             CaddyBuild["Caddy Reverse Proxy<br/>Let's Encrypt-certificaat<br/>443 (build.kaag-g01a.app)<br/>8080 (GitHub-webhook)<br/>Security headers & JSON access log"]
-            subgraph JenkinsHost ["Jenkins CI Platform"]
-                JenkinsCtl["Jenkins controller<br/>127.0.0.1:8081 (JCasC)"]
-                subgraph DotNetPipeline [".NET Pipeline (.NET 10 SDK)"]
-                    StepCheckout["Checkout Ops & Dev repo"]
-                    StepLint["dotnet format (linting)"]
-                    StepBuild["dotnet restore & build"]
-                    StepTest["dotnet test"]
-                    StepPublish["dotnet publish"]
-                    StepDeploy["Deploy: rsync + restart rise.service"]
-                end
-                Artifact["Rise.Server.dll Artifact"]
-            end
+            JenkinsCtl["Jenkins CI (127.0.0.1:8081, JCasC)<br/>Pipeline: lint, build, test, publish, deploy<br/>(details: cicd-pipeline.md)"]
             DockerBuild["Docker<br/>Testcontainers (MariaDB)"]
             NodeBuild["Node Exporter<br/>poort 9100"]
             HardeningBuild["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse, jenkins-auth)"]
@@ -106,10 +95,8 @@ flowchart TD
 
 
     %% CI/CD Pipeline & Deployment
-    JenkinsCtl -->|"Triggert run"| StepCheckout
-    StepCheckout --> StepLint --> StepBuild --> StepTest --> StepPublish --> Artifact --> StepDeploy
-    StepTest -.->|"Integratietests"| DockerBuild
-    StepDeploy -->|"rsync + ssh (ops)"| RiseApp
+    JenkinsCtl -.->|"Integratietests"| DockerBuild
+    JenkinsCtl -->|"Deploy: rsync + ssh (ops)"| RiseApp
 
     %% Discord Feedback Flow
     JenkinsCtl -->|"Webhook: build/deploy status"| Discord
@@ -163,8 +150,15 @@ flowchart TD
     class Discord commStyle;
     class Cloudflare,OneDrive externStyle;
     class BlobImages storageStyle;
-    class TailscaleBuild,DiscordBot,CaddyBuild,JenkinsCtl,StepCheckout,StepLint,StepBuild,StepTest,StepPublish,StepDeploy,Artifact,DockerBuild,NodeBuild,HardeningBuild,CrowdSecBuild buildStyle;
-    class TailscaleApp,CaddyApp,RiseApp,AlloyApp,NodeApp,HardeningApp,CrowdSecApp appStyle;
-    class TailscaleDB,MariaDB,BackupCron,MariaDBExp,AlloyDB,NodeDB,HardeningDB,CrowdSecDB dbStyle;
-    class TailscaleMon,CaddyMon,Prometheus,Loki,Grafana,AlloyMon,NodeMon,BackupStore,HardeningMon,CrowdSecMon,Mailpit monitorStyle;
+    class DiscordBot,CaddyBuild,JenkinsCtl,DockerBuild,NodeBuild,HardeningBuild,CrowdSecBuild buildStyle;
+    class CaddyApp,RiseApp,AlloyApp,NodeApp,HardeningApp,CrowdSecApp appStyle;
+    class MariaDB,BackupCron,MariaDBExp,AlloyDB,NodeDB,HardeningDB,CrowdSecDB dbStyle;
+    class CaddyMon,Prometheus,Loki,Grafana,AlloyMon,NodeMon,BackupStore,HardeningMon,CrowdSecMon,Mailpit monitorStyle;
 ```
+
+De stappen van de Jenkins-pipeline staan uitgewerkt in een apart diagram: [CI/CD-pipeline](cicd-pipeline.md).
+
+**Legenda pijlen**
+
+- **Doorlopende lijn:** verkeer of data waar de werking van het systeem van afhangt, zoals bezoekers naar de app, de app naar de database, deploys, backups, metrics en logs.
+- **Stippellijn:** ondersteunend verkeer: meldingen naar Discord, mensen die iets bekijken of beheren (dashboards, Azure-portaal, Mailpit), en hulpstromen zoals de integratietests en de OTLP-logs van Jenkins.
