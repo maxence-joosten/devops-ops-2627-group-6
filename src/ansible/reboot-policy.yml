@@ -1,0 +1,42 @@
+---
+- name: Reboot automatically after updates that need it
+  hosts: all
+  become: true
+
+  vars:
+    reboot_times:
+      databankservers: "03:00"
+      appservers: "00:00"
+      monitoringservers: "23:00"
+      buildservers: "05:00"
+    reboot_time: "{{ reboot_times[(group_names | select('in', reboot_times) | first)] }}"
+
+  tasks:
+    - name: Install unattended-upgrades
+      apt:
+        name: unattended-upgrades
+        state: present
+
+    - name: Set automatic reboot time (UTC)
+      copy:
+        dest: /etc/apt/apt.conf.d/52auto-reboot
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          Unattended-Upgrade::Automatic-Reboot "true";
+          Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+          Unattended-Upgrade::Automatic-Reboot-Time "{{ reboot_time }}";
+
+    - name: Read active apt settings
+      command: apt-config dump
+      register: apt_config
+      changed_when: false
+      check_mode: false
+
+    - name: Check that the reboot policy is active
+      assert:
+        that:
+          - "'Unattended-Upgrade::Automatic-Reboot \"true\";' in apt_config.stdout_lines"
+          - "'Unattended-Upgrade::Automatic-Reboot-Time \"' ~ reboot_time ~ '\";' in apt_config.stdout_lines"
+      when: not ansible_check_mode
