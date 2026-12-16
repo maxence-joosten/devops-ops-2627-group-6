@@ -116,6 +116,8 @@
       apt:
         name: crowdsec-firewall-bouncer-iptables
         state: present
+      environment:
+        TERM: dumb
 
     - name: Whitelist internal networks and Cloudflare
       copy:
