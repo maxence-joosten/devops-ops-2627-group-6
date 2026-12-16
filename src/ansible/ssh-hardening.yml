@@ -1,0 +1,45 @@
+---
+- name: Harden SSH configuration
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Set stricter SSH settings
+      copy:
+        dest: /etc/ssh/sshd_config.d/10-hardening.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          X11Forwarding no
+          MaxAuthTries 3
+          LoginGraceTime 30
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+
+    - name: Apply new SSH settings now
+      meta: flush_handlers
+
+    - name: Read active SSH settings
+      command: sshd -T
+      register: sshd_active
+      changed_when: false
+      check_mode: false
+
+    - name: Check that the settings are active
+      assert:
+        that:
+          - "'permitrootlogin no' in sshd_active.stdout_lines"
+          - "'passwordauthentication no' in sshd_active.stdout_lines"
+          - "'x11forwarding no' in sshd_active.stdout_lines"
+          - "'maxauthtries 3' in sshd_active.stdout_lines"
+          - "'logingracetime 30' in sshd_active.stdout_lines"
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload SSH
+      systemd:
+        name: ssh
+        state: reloaded

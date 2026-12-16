@@ -71,3 +71,6 @@
 
 - name: Fail2ban configuration
   ansible.builtin.import_playbook: fail2ban.yml
+
+- name: SSH-configuratie hardenen
+  ansible.builtin.import_playbook: ssh-hardening.yml
