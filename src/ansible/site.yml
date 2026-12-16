@@ -374,6 +374,26 @@
           jobs:
             - script: |
                 pipelineJob('RISE-CI-CD') {
+                  properties {
+                    pipelineTriggers {
+                      triggers {
+                        genericTrigger {
+                          genericVariables {
+                            genericVariable {
+                              key('PUSHED_REF')
+                              value('$.ref')
+                            }
+                          }
+                          token('<redacted>')
+                          causeString('Triggered by GitHub push on $PUSHED_REF')
+                          printContributedVariables(true)
+                          printPostContent(false)
+                          regexpFilterText('$PUSHED_REF')
+                          regexpFilterExpression('^refs/heads/(main|production)$')
+                        }
+                      }
+                    }
+                  }
                   definition {
                     cpsScm {
                       scm {
