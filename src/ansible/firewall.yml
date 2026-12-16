@@ -97,13 +97,47 @@
         - "'monitoringservers' in group_names"
         - not (caddy_https_enabled | default(true) | bool)
 
-    - name: Sta Jenkins webhook-poort toe via Caddy
+    - name: Sta Jenkins webhook-poort toe voor iedereen (enkel lokaal test)
       community.general.ufw:
         rule: allow
         port: "{{ jenkins_webhook_port | default('8080') }}"
         proto: tcp
-        comment: "Jenkins GitHub-webhook en HTTP-redirect via Caddy"
-      when: "'buildservers' in group_names or 'build_azure' in group_names or 'build' in group_names"
+        comment: "Jenkins via Caddy (enkel lokaal test)"
+      when:
+        - "'buildservers' in group_names"
+        - is_local | bool
+
+    - name: Haal de IP-ranges van GitHub-webhooks op
+      ansible.builtin.uri:
+        url: https://api.github.com/meta
+        return_content: true
+      register: github_meta
+      check_mode: false
+      when:
+        - "'buildservers' in group_names"
+        - not (is_local | bool)
+
+    - name: Sta Jenkins webhook-poort enkel toe vanaf GitHub
+      community.general.ufw:
+        rule: allow
+        port: "{{ jenkins_webhook_port | default('8080') }}"
+        proto: tcp
+        src: "{{ item }}"
+        comment: "Jenkins GitHub-webhook"
+      loop: "{{ github_meta.json.hooks }}"
+      when:
+        - "'buildservers' in group_names"
+        - not (is_local | bool)
+
+    - name: Verwijder de oude regel die de webhook-poort voor iedereen opende
+      community.general.ufw:
+        rule: allow
+        port: "{{ jenkins_webhook_port | default('8080') }}"
+        proto: tcp
+        delete: true
+      when:
+        - "'buildservers' in group_names"
+        - not (is_local | bool)
 
     - name: Sta Prometheus enkel toe in lokale testomgeving
       community.general.ufw:
