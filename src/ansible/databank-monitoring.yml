@@ -195,15 +195,6 @@
 
           loki.source.file "mariadb_error" {
             targets    = local.file_match.mariadb_error.targets
-            forward_to = [loki.process.mariadb_error.receiver]
-          }
-
-          loki.process "mariadb_error" {
-            stage.match {
-              selector = "{job=\"mariadb_error\"} !~ \"\\\\[ERROR\\\\]\""
-              action   = "drop"
-            }
-
             forward_to = [loki.write.remote.receiver]
           }
 
@@ -231,3 +222,25 @@
         name: alloy
         enabled: true
         state: restarted
+
+
+
+
+- name: Create MariaDB dashboard
+  ansible.builtin.copy:
+    dest: /var/lib/grafana/dashboards/mariadb-logs.json
+    owner: grafana
+    group: grafana
+    mode: '0644'
+    content: |
+      {"uid":"mariadb-logs","title":"MariaDB Monitoring","tags":["mariadb","database","logs"],"timezone":"browser","schemaVersion":39,"refresh":"30s","time":{"from":"now-1h","to":"now"},"panels":[
+      {"id":1,"title":"Queries per seconde","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":0,"y":0},"fieldConfig":{"defaults":{"unit":"ops","decimals":2}},"targets":[{"refId":"A","expr":"rate(mysql_global_status_queries{job=\"mariadb\"}[5m])","legendFormat":"Queries/sec"}]},
+      {"id":2,"title":"Totaal aantal queries (7d)","type":"stat","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":6,"x":12,"y":0},"fieldConfig":{"defaults":{"unit":"short","decimals":0}},"targets":[{"refId":"A","instant":true,"expr":"round(increase(mysql_global_status_queries{job=\"mariadb\"}[7d]))"}]},
+      {"id":3,"title":"Aantal slow queries (7d)","type":"stat","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":6,"x":18,"y":0},"fieldConfig":{"defaults":{"unit":"short","decimals":0}},"targets":[{"refId":"A","instant":true,"expr":"round(increase(mysql_global_status_slow_queries{job=\"mariadb\"}[7d]))"}]},
+      {"id":4,"title":"Actieve databaseverbindingen","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":0,"y":8},"targets":[{"refId":"A","expr":"mysql_global_status_threads_connected{job=\"mariadb\"}","legendFormat":"Verbonden threads"}]},
+      {"id":5,"title":"Actieve database-threads","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":12,"y":8},"targets":[{"refId":"A","expr":"mysql_global_status_threads_running{job=\"mariadb\"}","legendFormat":"Actieve threads"}]},
+      {"id":6,"title":"MariaDB Slow Queries","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":16},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_slow\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
+      {"id":7,"title":"MariaDB Errors","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":25},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"} |= \"[ERROR]\""}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
+      {"id":8,"title":"MariaDB Warnings","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":34},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"} |= \"[Warning]\""}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}}
+      ]}
+  notify: Restart Grafana

@@ -1,31 +1,48 @@
 ---
+#   - Prometheus  : verzamelt metrics (CPU, RAM, schijf, MariaDB, CrowdSec, ...)
+#   - Loki        : verzamelt en bewaart logs
+#   - Grafana     : dashboards + alerting (meldingen naar Discord)
+#   - Alloy       : agent die lokale logs naar Loki doorstuurt
+#   - Node Exporter: metrics van de monitoringserver zelf
+
+# Prometheus en Loki worden als binary van GitHub geïnstalleerd (vaste
+# versies, met checksum-controle). Grafana en Alloy komen uit de officiële
+# Grafana APT-repository.
+
+# =====================================================================
 - name: Configure monitoringserver
   hosts: monitoringservers
-  become: true
+  become: true # alles draait als root
   gather_facts: false
 
+  # Bevat o.a. grafana_admin_password en grafana_discord_webhook.
+  # Dit bestand is versleuteld met ansible vault.
   vars_files:
     - grafana_admin_vault.txt
 
   vars:
-    prometheus_version: '3.13.5'
-    loki_version: '3.6.20'
-    prometheus_retention: '30d'
-    prometheus_listen_address: '127.0.0.1:9090'
-    loki_retention: '720h'
-    dl_dir: /var/cache/monitoring-install
-    gh: https://github.com
-    grafana_domain: monitoring.kaag-g01a.app
+    prometheus_version: '3.13.5' # te installeren Prometheus-versie
+    loki_version: '3.6.20' # te installeren Loki-versie
+    prometheus_retention: '30d' # metrics 30 dagen bewaren
+    prometheus_listen_address: '0.0.0.0:9090' # prometheus bereikbaar maken (tailscale)
+    loki_retention: '720h' # logs 720 uur (= 30 dagen) bewaren
+    dl_dir: /var/cache/monitoring-install # tijdelijke map voor downloads
+    gh: https://github.com # basis-URL voor GitHub-downloads (korter in de URL's hieronder)
+    grafana_domain: monitoring.kaag-g01a.app # domeinnaam waarmee Grafana bereikbaar is (via Caddy)
 
   tasks:
     # ---------- Basis ----------
+    # Hulpprogramma's voor het uitpakken en verifiëren van downloads, plus
+    # de node exporter die de metrics van deze server zelf aanbiedt (poort 9100).
     - name: Install required packages
       ansible.builtin.apt:
         name: [tar, unzip, gpg, ca-certificates, prometheus-node-exporter]
         state: present
         update_cache: true
-        cache_valid_time: 3600
+        cache_valid_time: 3600 # apt-cache niet vaker dan 1x per uur verversen
 
+    # Aparte systeemgebruikers zonder login en zonder homemap, zodat de
+    # services met minimale rechten draaien.
     - name: Create system users
       ansible.builtin.user:
         name: '{{ item }}'
@@ -34,6 +51,7 @@
         create_home: false
       loop: [prometheus, loki]
 
+    # Mappen voor configuratie, data en downloads.
     - name: Create directories
       ansible.builtin.file:
         path: '{{ item.path }}'
@@ -46,10 +64,13 @@
         - { path: /etc/prometheus, owner: root }
         - { path: /var/lib/prometheus, owner: prometheus }
         - { path: /etc/loki, owner: root }
-        - { path: /var/lib/loki, owner: loki, mode: '0750' }
+        - { path: /var/lib/loki, owner: loki, mode: '0750' } # logdata => niet leesbaar voor anderen
         - { path: '{{ dl_dir }}/loki-{{ loki_version }}', owner: root }
 
     # ---------- Prometheus ----------
+
+    # Download de officiele release.
+
     - name: Download Prometheus
       ansible.builtin.get_url:
         url: '{{ gh }}/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz'
@@ -57,6 +78,8 @@
         checksum: 'sha256:{{ gh }}/prometheus/prometheus/releases/download/v{{ prometheus_version }}/sha256sums.txt'
         mode: '0644'
 
+    # remote_src: het archief staat al op de doelserver. 'creates' maakt de
+    # taak idempotent: als de binary er al is, wordt er niet opnieuw uitgepakt.
     - name: Extract Prometheus
       ansible.builtin.unarchive:
         src: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.tar.gz'
@@ -64,6 +87,8 @@
         remote_src: true
         creates: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.linux-amd64/prometheus'
 
+    # Kopieerd prometheus en promtool (config-validatie) naar /usr/local/bin.
+    # Bij een nieuwe versie wordt Prometheus via de handler herstart.
     - name: Install Prometheus binaries
       ansible.builtin.copy:
         src: '{{ dl_dir }}/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}'
@@ -73,6 +98,11 @@
       loop: [prometheus, promtool]
       notify: Restart Prometheus
 
+    # Prometheus-configuratie: welke targets worden elke 30s gescraped.
+    # 'validate' laat promtool de config controleren voor ze wordt weggeschreven,
+    # zodat een foutieve config nooit op de server terechtkomt.
+    # De env_*_ip variabelen komen uit de inventory/group_vars.
+    # De label 'host' maakt het mogelijk om in Grafana per server te filteren.
     - name: Configure Prometheus
       ansible.builtin.copy:
         dest: /etc/prometheus/prometheus.yml
@@ -99,6 +129,9 @@
                 - { targets: ['{{ env_dbserver_ip }}:6060'], labels: { host: databankserver } }
       notify: Restart Prometheus
 
+    # Systemd-unit voor Prometheus. Bevat enkele hardening-opties:
+    # NoNewPrivileges (geen rechten verhogen), ProtectSystem=full (systeem
+    # read-only) en ProtectHome (geen toegang tot /home).
     - name: Configure Prometheus service
       ansible.builtin.copy:
         dest: /etc/systemd/system/prometheus.service
@@ -130,6 +163,8 @@
       notify: Restart Prometheus
 
     # ---------- Loki ----------
+
+    # Zelfde aanpak als bij Prometheus: download met checksum-controle.
     - name: Download Loki
       ansible.builtin.get_url:
         url: '{{ gh }}/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip'
@@ -137,6 +172,8 @@
         checksum: 'sha256:{{ gh }}/grafana/loki/releases/download/v{{ loki_version }}/SHA256SUMS'
         mode: '0644'
 
+    # De Loki-zip bevat geen submap, daarom wordt hij uitgepakt in een eigen
+    # versiemap (die bij 'Create directories' is aangemaakt).
     - name: Extract Loki
       ansible.builtin.unarchive:
         src: '{{ dl_dir }}/loki-{{ loki_version }}-linux-amd64.zip'
@@ -152,6 +189,14 @@
         mode: '0755'
       notify: Restart Loki
 
+    # Loki-configuratie (single-node, opslag op het lokale bestandssysteem):
+    #  - auth_enabled false : geen multi-tenancy, 1 omgeving
+    #  - schema v13 + tsdb  : huidige aanbevolen index/schema-versie
+    #  - retention          : oude logs worden door de compactor opgeruimd
+    #  - allow_structured_metadata : nodig voor schema v13
+    #  - reporting_enabled false   : geen anonieme statistieken naar Grafana Labs
+    # Het 'validate'-commando controleert de config voor ze wordt weggeschreven.
+    # Groep 'loki' mag het bestand lezen (0640), anderen niet.
     - name: Configure Loki
       ansible.builtin.copy:
         dest: /etc/loki/config.yml
@@ -190,6 +235,7 @@
             reporting_enabled: false
       notify: Restart Loki
 
+    # Systemd-unit voor Loki, met dezelfde hardening als Prometheus.
     - name: Configure Loki service
       ansible.builtin.copy:
         dest: /etc/systemd/system/loki.service
@@ -216,10 +262,13 @@
       notify: Restart Loki
 
     # ---------- Grafana + Alloy (APT) ----------
+
+    # Map voor de GPG-sleutel van de Grafana-repository.
     - name: Create APT keyring directory
       ansible.builtin.file:
         { path: /etc/apt/keyrings, state: directory, mode: '0755' }
 
+    # Publieke sleutel waarmee apt de Grafana-pakketten verifieert.
     - name: Download Grafana signing key
       ansible.builtin.get_url:
         url: https://apt.grafana.com/gpg.key
@@ -234,8 +283,9 @@
         mode: '0644'
         content: |
           deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main
-      register: grafana_repo
+      register: grafana_repo # onthoudt of de repo gewijzigd is (zie volgende taak)
 
+    # Enkel de apt-cache verversen als de repository net is toegevoegd/aangepast.
     - name: Update apt cache after repository change
       ansible.builtin.apt:
         update_cache: true
@@ -248,6 +298,12 @@
         update_cache: true
         cache_valid_time: 3600
 
+    # Basisinstellingen in grafana.ini:
+    #  - admin_password : komt uit de vault
+    #  - domain/root_url: nodig zodat links (o.a. in alerts) kloppen achter de reverse proxy
+    #  - allow_sign_up false : niemand kan zelf een account aanmaken
+    #  - reporting_enabled false : geen anonieme gebruiksstatistieken
+    # no_log voorkomt dat het wachtwoord in de Ansible-uitvoer verschijnt.
     - name: Configure Grafana base settings
       ansible.builtin.ini_file:
         path: /etc/grafana/grafana.ini
@@ -273,6 +329,9 @@
       no_log: true
       notify: Restart Grafana
 
+    # Datasources via provisioning. De vaste 'uid' (prometheus / loki) wordt in
+    # alle dashboards en alert rules gebruikt om naar de bron te verwijzen.
+    # editable: false voorkomt dat ze via de UI per ongeluk worden gewijzigd.
     - name: Configure Grafana datasources
       ansible.builtin.copy:
         dest: /etc/grafana/provisioning/datasources/monitoring.yml
@@ -286,6 +345,8 @@
       notify: Restart Grafana
 
     # ---------- Dashboards ----------
+
+    # Map van dashboard-JSON-bestanden
     - name: Create Grafana dashboards directory
       ansible.builtin.file:
         path: /var/lib/grafana/dashboards
@@ -293,6 +354,8 @@
         owner: grafana
         group: grafana
 
+    # Zegt tegen Grafana dat het alle .json-bestanden in die map automatisch
+    # als dashboards moet inladen
     - name: Configure Grafana dashboard provisioning
       ansible.builtin.copy:
         dest: /etc/grafana/provisioning/dashboards/dashboards.yml
@@ -304,6 +367,7 @@
             - { name: Dashboards, orgId: 1, type: file, options: { path: /var/lib/grafana/dashboards } }
       notify: Restart Grafana
 
+    # Community-dashboard "Node Exporter Full" (ID 1860) van grafana.com.
     - name: Download Node Exporter Full dashboard (1860)
       ansible.builtin.get_url:
         url: https://grafana.com/api/dashboards/1860/revisions/latest/download
@@ -313,6 +377,10 @@
         mode: '0644'
       notify: Restart Grafana
 
+    # Past het gedownloade dashboard aan met regex:
+    #  1. Hernoemt de titel naar "System Metrics".
+    #  2. Vervangt de placeholder ${DS_PROMETHEUS} door de uid 'prometheus', want
+    #     bij provisioning is er geen import-wizard die de datasource kiest.
     - name: Adjust Node Exporter Full dashboard (title + datasource)
       ansible.builtin.replace:
         path: /var/lib/grafana/dashboards/node-exporter-full.json
@@ -326,10 +394,11 @@
         - { regexp: '\$\{DS_PROMETHEUS\}', replace: 'prometheus' }
       notify: Restart Grafana
 
+    # Officiële CrowdSec-dashboards (beveiliging) rechtstreeks van hun GitHub-repo.
     - name: Download CrowdSec dashboards
       ansible.builtin.get_url:
-        url: "https://raw.githubusercontent.com/crowdsecurity/grafana-dashboards/master/dashboards_v5/{{ item.src }}"
-        dest: "/var/lib/grafana/dashboards/{{ item.dest }}"
+        url: 'https://raw.githubusercontent.com/crowdsecurity/grafana-dashboards/master/dashboards_v5/{{ item.src }}'
+        dest: '/var/lib/grafana/dashboards/{{ item.dest }}'
         owner: grafana
         group: grafana
         mode: '0644'
@@ -338,9 +407,10 @@
         - { src: 'Crowdsec%20Insight.json', dest: crowdsec-insight.json }
       notify: Restart Grafana
 
+    # Zelfde datasource-fix als hierboven, nu voor de CrowdSec-dashboards.
     - name: Point CrowdSec dashboards to the Prometheus datasource
       ansible.builtin.replace:
-        path: "/var/lib/grafana/dashboards/{{ item }}"
+        path: '/var/lib/grafana/dashboards/{{ item }}'
         regexp: '\$\{DS_PROMETHEUS\}'
         replace: 'prometheus'
       loop:
@@ -348,6 +418,10 @@
         - crowdsec-insight.json
       notify: Restart Grafana
 
+    # Eigen dashboard met CrowdSec-bans, gebaseerd op logs in Loki (job=crowdsec):
+    # teller, taartdiagrammen per land en per scenario, en een tabel met IP's.
+    # {% raw %} is nodig omdat de JSON/LogQL accolades "{{ ... }}" bevat die
+    # Jinja anders zou proberen te interpreteren.
     - name: Create CrowdSec bans dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/crowdsec-bans.json
@@ -366,6 +440,9 @@
           {% endraw %}
       notify: Restart Grafana
 
+    # MariaDB-dashboard: queries/s, totaal aantal queries, slow queries en
+    # verbindingen/threads (uit Prometheus), plus slow-query-, error- en
+    # warning-logs (uit Loki).
     - name: Create MariaDB dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/mariadb-logs.json
@@ -380,11 +457,13 @@
           {"id":4,"title":"Actieve databaseverbindingen","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":0,"y":8},"targets":[{"refId":"A","expr":"mysql_global_status_threads_connected{job=\"mariadb\"}","legendFormat":"Verbonden threads"}]},
           {"id":5,"title":"Actieve database-threads","type":"timeseries","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"h":8,"w":12,"x":12,"y":8},"targets":[{"refId":"A","expr":"mysql_global_status_threads_running{job=\"mariadb\"}","legendFormat":"Actieve threads"}]},
           {"id":6,"title":"MariaDB Slow Queries","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":16},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_slow\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
-          {"id":7,"title":"MariaDB Errors","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":25},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"}"}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
+          {"id":7,"title":"MariaDB Errors","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":25},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"} |= \"[ERROR]\""}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}},
           {"id":8,"title":"MariaDB Warnings","type":"logs","datasource":{"type":"loki","uid":"loki"},"gridPos":{"h":9,"w":24,"x":0,"y":34},"timeFrom":"7d","targets":[{"refId":"A","expr":"{job=\"mariadb_error\"} |= \"[Warning]\""}],"options":{"showTime":true,"wrapLogMessage":true,"sortOrder":"Descending"}}
           ]}
       notify: Restart Grafana
 
+    # Webserver dashboard (Caddy): aantal requests en HTTP-fouten (status >= 400)
+    # over 7 dagen, plus de recente logs en een lijst met alle foutieve requests.
     - name: Create webserver logs dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/webserver-logs.json
@@ -400,6 +479,9 @@
           ]}
       notify: Restart Grafana
 
+    # Jenkins-dashboard: telt geslaagde/mislukte builds (op basis van de
+    # regel "Finished: SUCCESS/FAILURE" in de console-output), toont de
+    # buildgeschiedenis als staafgrafiek en de console- en foutlogs.
     - name: Create Jenkins dashboard
       ansible.builtin.copy:
         dest: /var/lib/grafana/dashboards/jenkins-build-monitoring.json
@@ -421,6 +503,8 @@
     # is_local komt uit inventory.ini. Lokaal (true) wijst de webhook naar een dode URL
     # (poort 9 = discard), zodat er nooit iets bij Discord aankomt. Op Azure (false) wordt
     # de echte webhook gebruikt.
+
+    # Map waarin Grafana alerting-provisioning (contact points, policies, rules) inleest.
     - name: Create Grafana alerting provisioning directory
       ansible.builtin.file:
         path: /etc/grafana/provisioning/alerting
@@ -428,11 +512,11 @@
         group: grafana
         mode: '0755'
 
-    # LET OP: {% raw %} en {% endraw %} staan bewust inline op dezelfde regel als de tekst.
-    # Ansible gebruikt trim_blocks (newline na een tag verdwijnt) maar niet lstrip_blocks
-    # (inspringing voor een tag blijft staan). Een tag op een eigen regel breekt daardoor
-    # de YAML-inspringing. De lege regel na {% endraw %} is nodig omdat de newline direct
-    # na die tag wordt weggehaald.
+    #  - contact point 'Discord': het bericht-sjabloon (Go-templating van Grafana, daarom
+    #    in raw) toont status (actief/opgelost), ernst, server, IP, beschrijving en een link
+    #  - notification policy: alle alerts gaan naar Discord, gegroepeerd per alertnaam + host;
+    #    critical alerts worden elk uur herhaald, de rest elke 4 uur
+    # no_log verbergt de webhook-URL in de Ansible-uitvoer.
     - name: Configure Discord contact point and notification policy
       ansible.builtin.copy:
         dest: /etc/grafana/provisioning/alerting/contact-points.yml
@@ -477,6 +561,17 @@
       no_log: true
       notify: Restart Grafana
 
+    # Alert rules, gegenereerd met een Jinja-lus over de lijst 'alert_rules' (onderaan
+    # deze taak). Elke regel bestaat uit drie stappen:
+    #   A = de Prometheus-query (expr)
+    #   B = reduce: neemt de laatste waarde van A
+    #   C = threshold: vergelijkt B met de drempel (op: lt = kleiner dan, gt = groter dan)
+    # 'for' (pending) is hoe lang de voorwaarde waar moet blijven voor de alert afgaat.
+    # Overzicht van de regels:
+    #   - Down-alerts (node exporter, MariaDB exporter, monitoringcomponenten): up < 1
+    #   - RAM: warning > 80%, critical > 90%
+    #   - CPU: warning > 90%, critical > 95%
+    #   - Disk: warning > 85%, critical > 95%
     - name: Configure Grafana alert rules
       ansible.builtin.copy:
         dest: /etc/grafana/provisioning/alerting/rules.yml
@@ -606,10 +701,17 @@
       notify: Restart Grafana
 
     # ---------- Alloy ----------
+
+    # Alloy draait als gebruiker 'alloy'. Door die in de groep 'adm' te zetten
+    # mag hij /var/log/syslog en /var/log/auth.log lezen.
     - name: Allow Alloy to read system logs
       ansible.builtin.user: { name: alloy, groups: adm, append: true }
       notify: Restart Alloy
 
+    # Alloy-configuratie (in Alloy's eigen configuratietaal, geen YAML):
+    #  - local.file_match : kiest de logbestanden en geeft ze labels (job, host)
+    #  - loki.source.file : leest die bestanden uit
+    #  - loki.write       : stuurt de regels naar de lokale Loki op poort 3100
     - name: Configure Alloy
       ansible.builtin.copy:
         dest: /etc/alloy/config.alloy
@@ -634,6 +736,9 @@
       notify: Restart Alloy
 
     # ---------- Services ----------
+
+    # Zorgt dat alle services bij het opstarten automatisch starten en nu draaien.
+    # daemon_reload leest de zelfgemaakte unit-bestanden (prometheus, loki) opnieuw in.
     - name: Enable and start services
       ansible.builtin.systemd:
         name: '{{ item }}'
@@ -642,6 +747,9 @@
         daemon_reload: true
       loop: [prometheus-node-exporter, prometheus, loki, grafana-server, alloy]
 
+  # Handlers worden maar één keer uitgevoerd, aan het einde van de play, en
+  # enkel als een taak met 'notify' iets heeft gewijzigd. Zo worden services
+  # alleen herstart wanneer hun configuratie echt veranderd is.
   handlers:
     - name: Restart Prometheus
       ansible.builtin.systemd:
