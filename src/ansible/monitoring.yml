@@ -24,7 +24,10 @@
     prometheus_version: '3.13.5' # te installeren Prometheus-versie
     loki_version: '3.6.20' # te installeren Loki-versie
     prometheus_retention: '30d' # metrics 30 dagen bewaren
-    prometheus_listen_address: '0.0.0.0:9090' # prometheus bereikbaar maken (tailscale)
+    # Acceptatie: 0.0.0.0 zodat Prometheus via Tailscale bereikbaar is.
+    # Test: enkel 127.0.0.1, want daar luistert Caddy zelf op <monitoring-ip>:9090
+    # en geeft door naar Prometheus (zie install-caddy-monitoring.yml).
+    prometheus_listen_address: "{{ '127.0.0.1:9090' if is_local | bool else '0.0.0.0:9090' }}"
     loki_retention: '720h' # logs 720 uur (= 30 dagen) bewaren
     dl_dir: /var/cache/monitoring-install # tijdelijke map voor downloads
     gh: https://github.com # basis-URL voor GitHub-downloads (korter in de URL's hieronder)
