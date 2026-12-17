@@ -31,7 +31,7 @@ flowchart TB
     end
 
     %% Opslag
-    Prometheus["Prometheus 127.0.0.1:9090<br/>metrics, 30 dagen"]
+    Prometheus["Prometheus :9090<br/>metrics, 30 dagen"]
     Loki["Loki :3100<br/>logs, 30 dagen"]
 
     %% Metrics: Prometheus haalt ze op (scrape)
@@ -79,5 +79,5 @@ flowchart TB
 
 ## Legenda pijlen
 
-- **Doorlopende lijn:** metrics en logs die de monitoring nodig heeft. De pijlen volgen de richting van de data. Let op: Prometheus haalt de metrics zelf op bij de exporters (scrape); de logs worden door de agents naar Loki gestuurd.
+- **Doorlopende lijn:** metrics en logs die de monitoring nodig heeft. De pijlen volgen de richting van de data. Let op: Prometheus haalt de metrics zelf op bij de exporters (scrape), de logs worden door de agents naar Loki gestuurd.
 - **Stippellijn:** meldingen naar Discord, toegang voor mensen en de buildlogs van Jenkins.

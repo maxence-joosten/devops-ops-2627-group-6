@@ -32,7 +32,7 @@ flowchart TD
             JenkinsCtl["Jenkins CI (127.0.0.1:8081, JCasC)<br/>Pipeline: lint, build, test, publish, deploy<br/>(details: cicd-pipeline.md)"]
             DockerBuild["Docker<br/>Testcontainers (MariaDB)"]
             AgentsBuild["Monitoring-agent<br/>Node Exporter :9100"]
-            HardeningBuild["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse, jenkins-auth)"]
+            HardeningBuild["OS Hardening<br/>AppArmor & auditd & UFW, SSH-hardening<br/>Fail2Ban (sshd, caddy-auth-abuse, jenkins-auth)<br/>Auto-updates + reboot 05:00 UTC"]
             CrowdSecBuild["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
         end
 
@@ -44,7 +44,7 @@ flowchart TD
                 CaddyApp["Caddy Reverse Proxy<br/>Let's Encrypt-certificaat<br/>443 (kaag-g01a.app), /swagger geblokkeerd<br/>Security headers & JSON access log"]
                 RiseApp["RISE ASP.NET Core App<br/>rise.service (ops)<br/>127.0.0.1:5000"]
                 AgentsApp["Monitoring-agents<br/>Node Exporter, Alloy (Caddy-log)"]
-                HardeningApp["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse)"]
+                HardeningApp["OS Hardening<br/>AppArmor & auditd & UFW, SSH-hardening<br/>Fail2Ban (sshd, caddy-auth-abuse)<br/>Auto-updates + reboot 00:00 UTC"]
                 CrowdSecApp["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
             end
 
@@ -53,7 +53,7 @@ flowchart TD
                 MariaDB[("MariaDB (0.0.0.0:3306)<br/>DB: kaagent")]
                 BackupCron["Cron Backup Script<br/>02:00 -> /var/backups/mariadb"]
                 AgentsDB["Monitoring-agents<br/>Node Exporter, mysqld-exporter,<br/>Alloy (MariaDB-logs)"]
-                HardeningDB["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd)"]
+                HardeningDB["OS Hardening<br/>AppArmor & auditd & UFW, SSH-hardening<br/>Fail2Ban (sshd)<br/>Auto-updates + reboot 03:00 UTC"]
                 CrowdSecDB["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
             end
 
@@ -62,7 +62,7 @@ flowchart TD
                 CaddyMon["Caddy Reverse Proxy<br/>Let's Encrypt-certificaat<br/>443 (monitoring.kaag-g01a.app)<br/>Security headers & JSON access log"]
                 MonStack["Monitoringstack<br/>Prometheus + Loki (30d), Grafana<br/>dashboards & alerts, eigen agents<br/>(details: monitoring.md)"]
                 BackupStore[("Offsite DB Backups<br/>/var/backups/databank (14d)")]
-                HardeningMon["OS Hardening<br/>AppArmor & auditd & UFW<br/>Fail2Ban (sshd, caddy-auth-abuse)"]
+                HardeningMon["OS Hardening<br/>AppArmor & auditd & UFW, SSH-hardening<br/>Fail2Ban (sshd, caddy-auth-abuse)<br/>Auto-updates + reboot 23:00 UTC"]
                 CrowdSecMon["CrowdSec + firewall bouncer<br/>LAPI 127.0.0.1:8090, metrics 6060"]
                 Mailpit["Mailpit (Docker)<br/>SMTP 1025 / web-UI 8025<br/>(enkel op Tailscale-IP)"]
             end
@@ -136,7 +136,7 @@ flowchart TD
 
 Twee onderdelen staan uitgewerkt in een apart diagram: de Jenkins-pipeline in [CI/CD-pipeline](cicd-pipeline.md) en de metrics, logs, dashboards en alerts in [Monitoring en logging](monitoring.md).
 
-**Legenda pijlen**
+## Legenda pijlen
 
 - **Doorlopende lijn:** verkeer of data waar de werking van het systeem van afhangt, zoals bezoekers naar de app, de app naar de database, deploys, backups, metrics en logs.
 - **Stippellijn:** ondersteunend verkeer: meldingen naar Discord, mensen die iets bekijken of beheren (dashboards, Azure-portaal, Mailpit), en hulpstromen zoals de integratietests en de OTLP-logs van Jenkins.
