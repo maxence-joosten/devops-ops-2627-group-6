@@ -1,11 +1,18 @@
 ---
 # Assisted met ChatGPT
+
+# Doel van deze playbook: Grafana Alloy installeren op de webserver en
+# configureren zodat de Caddy access logs naar Loki (op de monitoringserver)
+# worden doorgestuurd. Die logs zijn daarna zichtbaar in Grafana.
 - name: Configure webserver log monitoring
   hosts: appservers
-  become: true
-  gather_facts: true
+  become: true # voer alle taken uit als root (sudo)
+  gather_facts: true # verzamel systeeminfo (OS, IP, ...) over de hosts
 
   tasks:
+    # Pakketten die nodig zijn om de repo-sleutel op te halen en om te zetten:
+    # ca-certificates (HTTPS-vertrouwen), gnupg (gpg-commando), wget (downloaden).
+    # update_cache vernieuwt de pakketlijst voor de installatie.
     - name: Install prerequisites for Grafana repository
       ansible.builtin.apt:
         name:
@@ -15,14 +22,17 @@
         state: present
         update_cache: true
 
+    # Map waarin APT de handtekeningsleutels van externe repo's bewaart.
     - name: Create APT keyrings directory
       ansible.builtin.file:
         path: /etc/apt/keyrings
         state: directory
         owner: root
         group: root
-        mode: '0755'
+        mode: '0755' # iedereen mag lezen, enkel root schrijven
 
+    # Download de publieke GPG-sleutel van Grafana naar /tmp.
+    # Met deze sleutel controleert APT of de pakketten echt van Grafana komen.
     - name: Download Grafana signing key
       ansible.builtin.get_url:
         url: https://apt.grafana.com/gpg.key
@@ -37,18 +47,28 @@
       args:
         creates: /etc/apt/keyrings/grafana.gpg
 
+    # Voeg de Grafana-repository toe. 'signed-by' koppelt de repo aan de
+    # sleutel hierboven, zodat enkel die sleutel voor deze repo vertrouwd wordt.
+    # 'filename' bepaalt de naam van het bestand in /etc/apt/sources.list.d/.
     - name: Add Grafana APT repository
       ansible.builtin.apt_repository:
         repo: 'deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main'
         filename: grafana
         state: present
 
+    # Installeer de log-collector Grafana Alloy uit de zonet toegevoegde repo.
+    # update_cache zorgt dat de nieuwe repo ingelezen is voor de installatie.
     - name: Install Grafana Alloy
       ansible.builtin.apt:
         name: alloy
         state: present
         update_cache: true
 
+    # De gebruiker 'alloy' (waaronder de service draait) toevoegen aan de groep
+    # 'caddy', zodat Alloy de logbestanden van Caddy mag lezen.
+    # 'append: true' behoudt de bestaande groepen van de gebruiker.
+    # 'notify' triggert de handler: Alloy herstart pas op het einde en enkel
+    # als er effectief iets gewijzigd is (nodig om de nieuwe groep te activeren).
     - name: Allow Alloy to read Caddy logs
       ansible.builtin.user:
         name: alloy
@@ -56,6 +76,18 @@
         append: true
       notify: Restart Alloy
 
+    # Schrijf de Alloy-configuratie. Bestandsrechten 0640 met groep 'alloy':
+    # root schrijft, de alloy-service leest, anderen hebben geen toegang.
+    # Het content-blok bevat drie onderdelen die aan elkaar gekoppeld zijn:
+    #   1. local.file_match : zoekt het bestand /var/log/caddy/access.log en
+    #      voegt labels toe (job = "webserver", host = naam van de server
+    #      via de Jinja2-variabele inventory_hostname).
+    #   2. loki.source.file : leest dat bestand en stuurt elke logregel door
+    #      naar het volgende component (loki.write).
+    #   3. loki.write       : pusht de logs via HTTP naar Loki op poort 3100
+    #      van de monitoringserver; het IP komt uit de variabele
+    #      env_monitoring_ip.
+    # 'notify' herstart Alloy wanneer de config wijzigt.
     - name: Configure Alloy for Caddy access logs
       ansible.builtin.copy:
         dest: /etc/alloy/config.alloy

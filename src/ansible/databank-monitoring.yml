@@ -38,6 +38,26 @@
         filename: grafana
         state: present
 
+    # MARIADB SQL ERROR LOG PLUGIN
+    - name: Check MariaDB SQL Error Log plugin
+      ansible.builtin.command:
+        argv:
+          - mariadb
+          - --batch
+          - --skip-column-names
+          - -e
+          - "SELECT PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_NAME = 'SQL_ERROR_LOG';"
+      register: sql_error_plugin_status
+      changed_when: false
+
+    - name: Install MariaDB SQL Error Log plugin
+      ansible.builtin.command:
+        argv:
+          - mariadb
+          - -e
+          - "INSTALL SONAME 'sql_errlog';"
+      when: sql_error_plugin_status.stdout | trim != 'ACTIVE'
+
     # MARIADB LOGGING
     - name: Configure MariaDB logs
       ansible.builtin.copy:
@@ -53,6 +73,11 @@
           long_query_time = 1
           log_output = FILE
           log_error = /var/log/mysql/mariadb-error.log
+          sql_error_log = ON
+          sql_error_log_filename = /var/log/mysql/sql_errors.log
+          sql_error_log_rotate = ON
+          sql_error_log_rotations = 5
+          sql_error_log_size_limit = 10000000
       notify: Restart MariaDB
 
     # MARIADB LOGROTATION
@@ -76,9 +101,8 @@
               sharedscripts
               postrotate
                   if /usr/bin/mariadb-admin --local ping >/dev/null 2>&1; then
-                      /usr/bin/mariadb-admin --local 
-                          flush-error-log 
-                          flush-slow-log
+                      /usr/bin/mariadb-admin --local flush-error-log
+                      /usr/bin/mariadb-admin --local flush-slow-log
                   fi
               endscript
           }
@@ -195,6 +219,19 @@
 
           loki.source.file "mariadb_error" {
             targets    = local.file_match.mariadb_error.targets
+            forward_to = [loki.write.remote.receiver]
+          }
+
+          local.file_match "mariadb_sql_error" {
+            path_targets = [{
+              __path__ = "/var/log/mysql/sql_errors.log",
+              job = "mariadb_sql_error",
+              host = "databankserver",
+            }]
+          }
+
+          loki.source.file "mariadb_sql_error" {
+            targets    = local.file_match.mariadb_sql_error.targets
             forward_to = [loki.write.remote.receiver]
           }
 
