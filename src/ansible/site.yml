@@ -219,7 +219,7 @@
     - name: Add GitHub to known_hosts
       known_hosts:
         name: github.com
-        key: "{{ lookup('pipe', 'ssh-keyscan github.com') }}"
+        key: "{{ lookup('pipe', 'ssh-keyscan -t ed25519 github.com 2>/dev/null | grep -v ^# | head -n 1') | trim }}"
         path: /var/lib/jenkins/.ssh/known_hosts
         state: present
 
