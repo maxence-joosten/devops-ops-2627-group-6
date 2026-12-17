@@ -4,7 +4,7 @@
   become: true
 
   vars_files:
-    - db-vault.yml   # vault_db_password
+    - db-vault.yml # vault_db_password
 
   tasks:
     - name: Ensure application user 'ops' exists

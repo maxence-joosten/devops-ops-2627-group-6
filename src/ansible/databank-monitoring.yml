@@ -1,5 +1,11 @@
 ---
 # Assisted by ChatGPT
+# Doel van deze playbook:
+#   1. Grafana APT-repository toevoegen (nodig voor Alloy)
+#   2. MariaDB-logging configureren (slow query log, error log, SQL error log)
+#   3. Logrotatie instellen voor de MariaDB-logbestanden
+#   4. De Prometheus MariaDB-exporter installeren en configureren
+#   5. Grafana Alloy installeren en laten doorsturen naar Loki
 - name: Configure database logging, Alloy and Prometheus exporter
   hosts: databankservers
   become: true
@@ -10,6 +16,7 @@
 
   tasks:
     # GRAFANA APT REPOSITORY
+    # Basispakketten die nodig zijn om de repository en sleutel binnen te halen
     - name: Install required packages
       ansible.builtin.apt:
         name:
@@ -20,18 +27,21 @@
         state: present
         update_cache: true
 
+    # Map waarin de GPG-sleutel van de repository wordt bewaard
     - name: Create APT keyring directory
       ansible.builtin.file:
         path: /etc/apt/keyrings
         state: directory
         mode: '0755'
 
+    # Publieke ondertekeningssleutel van Grafana downloaden
     - name: Download Grafana signing key
       ansible.builtin.get_url:
         url: https://apt.grafana.com/gpg-full.key
         dest: /etc/apt/keyrings/grafana.asc
         mode: '0644'
 
+    # Grafana repo registreren, ondertekend met de sleutel hierboven
     - name: Add Grafana APT repository
       ansible.builtin.apt_repository:
         repo: 'deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main'
@@ -39,6 +49,7 @@
         state: present
 
     # MARIADB SQL ERROR LOG PLUGIN
+    # Status van de plugin opvragen (leeg of ACTIVE)
     - name: Check MariaDB SQL Error Log plugin
       ansible.builtin.command:
         argv:
@@ -50,6 +61,7 @@
       register: sql_error_plugin_status
       changed_when: false
 
+    # Plugin enkel installeren als ze nog niet actief is
     - name: Install MariaDB SQL Error Log plugin
       ansible.builtin.command:
         argv:
@@ -59,6 +71,8 @@
       when: sql_error_plugin_status.stdout | trim != 'ACTIVE'
 
     # MARIADB LOGGING
+    # Eigen configuratiebestand: general log uit, slow query log aan (queries > 1 s),
+    # error log en SQL error log naar /var/log/mysql. Herstart MariaDB via handler.
     - name: Configure MariaDB logs
       ansible.builtin.copy:
         dest: /etc/mysql/mariadb.conf.d/60-logging.cnf
@@ -81,6 +95,8 @@
       notify: Restart MariaDB
 
     # MARIADB LOGROTATION
+    # Dagelijkse rotatie van slow log en error log, 14 dagen bewaard en gecomprimeerd.
+    # Na rotatie worden de logs geflusht zodat MariaDB naar de nieuwe bestanden schrijft.
     - name: Configure MariaDB log rotation
       ansible.builtin.copy:
         dest: /etc/logrotate.d/mariadb-custom
@@ -108,6 +124,7 @@
           }
 
     # MARIADB PROMETHEUS EXPORTER
+    # Exporter installeren; bestaande configbestanden behouden bij pakketupdates
     - name: Install MariaDB Prometheus exporter
       ansible.builtin.apt:
         name: prometheus-mysqld-exporter
@@ -115,6 +132,10 @@
         update_cache: true
         dpkg_options: force-confdef,force-confold
 
+    # Databasegebruiker 'exporter' aanmaken/bijwerken voor localhost en 127.0.0.1
+    # met enkel de rechten die de exporter nodig heeft.
+    # no_log verbergt het wachtwoord in de output; changed_when: true omdat het
+    # shell-commando zelf niet kan detecteren of er iets gewijzigd is.
     - name: Configure MariaDB exporter user
       ansible.builtin.shell: |
         mariadb <<'SQL'
@@ -137,6 +158,7 @@
       no_log: true
       changed_when: true
 
+    # Map voor het credentialsbestand van de exporter (enkel toegankelijk voor prometheus)
     - name: Create Prometheus exporter configuration directory
       ansible.builtin.file:
         path: /var/lib/prometheus
@@ -145,6 +167,7 @@
         group: prometheus
         mode: '0750'
 
+    # .my.cnf met de inloggegevens van de exporter; mode 0600 omdat er een wachtwoord in staat
     - name: Configure MariaDB exporter credentials
       ansible.builtin.copy:
         dest: /var/lib/prometheus/.my.cnf
@@ -159,6 +182,8 @@
           port=3306
       no_log: true
 
+    # De service laten verwijzen naar het .my.cnf-bestand via de ARGS-regel
+    # (create: false -> faalt niet stil als het defaults-bestand ontbreekt)
     - name: Configure MariaDB exporter arguments
       ansible.builtin.lineinfile:
         path: /etc/default/prometheus-mysqld-exporter
@@ -166,6 +191,7 @@
         line: 'ARGS="--config.my-cnf=/var/lib/prometheus/.my.cnf"'
         create: false
 
+    # Exporter automatisch laten starten bij boot en nu starten
     - name: Enable and start MariaDB exporter
       ansible.builtin.systemd:
         name: prometheus-mysqld-exporter
@@ -174,12 +200,15 @@
         daemon_reload: true
 
     # GRAFANA ALLOY
+    # Alloy-agent installeren vanuit de Grafana-repository
     - name: Install Grafana Alloy
       ansible.builtin.apt:
         name: alloy
         state: present
         update_cache: true
 
+    # Gebruiker 'alloy' toevoegen aan de groepen mysql en adm zodat hij de logbestanden
+    # kan lezen (append: true behoudt bestaande groepen)
     - name: Allow Alloy to read MariaDB logs
       ansible.builtin.user:
         name: alloy
@@ -189,6 +218,9 @@
         append: true
       notify: Restart Alloy
 
+    # Alloy-configuratie: drie logbestanden (slow, error, sql_error) worden gevolgd,
+    # van labels voorzien (job/host) en via Loki's push-API doorgestuurd naar de
+    # monitoringserver (env_monitoring_ip, poort 3100).
     - name: Configure Alloy for MariaDB logs
       ansible.builtin.copy:
         dest: /etc/alloy/config.alloy
@@ -242,18 +274,22 @@
           }
       notify: Restart Alloy
 
+    # Alloy automatisch laten starten bij boot en nu starten
     - name: Enable and start Alloy
       ansible.builtin.systemd:
         name: alloy
         enabled: true
         state: started
 
+  # Handlers draaien één keer op het einde van de play, enkel als een taak "changed" meldde
   handlers:
+    # Herstart nodig om de nieuwe logginginstellingen in te laden
     - name: Restart MariaDB
       ansible.builtin.systemd:
         name: mariadb
         state: restarted
 
+    # Herstart nodig na wijziging van de Alloy-config of groepslidmaatschap
     - name: Restart Alloy
       ansible.builtin.systemd:
         name: alloy
