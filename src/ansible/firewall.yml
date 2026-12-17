@@ -15,12 +15,30 @@
         default: allow
         direction: outgoing
 
-    - name: Sta SSH toe voor UFW wordt ingeschakeld
+    - name: Sta SSH toe voor iedereen (enkel lokaal test)
       community.general.ufw:
         rule: allow
         port: "22"
         proto: tcp
         comment: "SSH-toegang"
+      when: is_local | bool
+
+    - name: Sta SSH enkel toe via Tailscale
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        src: "100.64.0.0/10"
+        comment: "SSH via Tailscale"
+      when: not (is_local | bool)
+
+    - name: Verwijder de oude regel die SSH voor iedereen opende
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        delete: true
+      when: not (is_local | bool)
 
     - name: Sta HTTP en HTTPS toe voor Caddy (App-, Build- en Monitoringserver)
       community.general.ufw:
